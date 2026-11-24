@@ -188,7 +188,37 @@ nudged slightly so the loop is a whole number of frames.`,
 			f.Float64Var(&o.Train.FOV, "fov", d.FOV, "horizontal field of view in degrees")
 			f.Float64Var(&o.Train.Vanish, "vanish", d.Vanish, "vanishing point position across the frame (0.1–1)")
 			f.Float64Var(&o.Train.Fog, "fog", d.Fog, "how much distant copies fade into the background (0–1)")
-			f.StringVar(&o.TrainBG, "bg", o.TrainBG, "background color (#rgb or #rrggbb)")
+			f.StringVar(&o.BG, "bg", o.BG, "background color (#rgb or #rrggbb)")
+		},
+	)
+}
+
+func layersCmd() *cobra.Command {
+	d := layout.DefaultLayersOptions()
+	return layoutCmd(layoutLayers,
+		"layers <audio> <image> [image...]",
+		"Stack the images, each filling the frame and moving on its own",
+		`Stacks the images on top of each other, each filling the frame like the
+single layout: the first image at the bottom, the last on top. Transparent
+areas (e.g. PNG cut-outs) show the layers below, and --bg below them all.
+
+Every layer gets the motion's breath and shake separately, at the same
+tempo but started at a different point, so the layers drift and breathe
+against each other. --spread sets how far apart: 1 (the default) spreads
+them evenly, so with 3 layers each is a third of a breath behind the last;
+0 moves them all together. A stronger motion (e.g. --motion drift or
+nervous) makes the layers move further apart. The pulse and grade are
+applied once over the stacked frame; a motion with a shade (e.g. --motion
+shifting) makes every layer a little lighter or darker.
+
+Usually 2 to 4 images that sit well together, but any number works.
+
+With --no-audio, the silent clip lasts 3 seconds. The motion is not matched
+up at the loop point.`,
+		func(cmd *cobra.Command, o *renderOptions) {
+			f := cmd.Flags()
+			f.Float64Var(&o.Layers.Spread, "spread", d.Spread, "how far apart in their movement the layers are: 0 together, 1 evenly spread")
+			f.StringVar(&o.BG, "bg", o.BG, "background color behind the layers (#rgb or #rrggbb)")
 		},
 	)
 }

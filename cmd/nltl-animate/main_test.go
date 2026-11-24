@@ -80,7 +80,7 @@ func TestHeadlessCommand(t *testing.T) {
 	grid.Layout, grid.GridN = layoutGrid, 4
 
 	train := base
-	train.Layout, train.Train.Copies, train.Train.Vanish, train.TrainBG = layoutTrain, 30, 0.7, "#112233"
+	train.Layout, train.Train.Copies, train.Train.Vanish, train.BG = layoutTrain, 30, 0.7, "#112233"
 
 	tests := []struct {
 		name string

@@ -9,9 +9,7 @@ import (
 	"io"
 	"math"
 	"math/rand/v2"
-	"runtime"
 	"slices"
-	"sync"
 
 	"github.com/nothinglefttolearn/nltl-animate/internal/frames"
 	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
@@ -320,42 +318,7 @@ func (ti *trainImage) mipFor(height float64) *image.RGBA {
 
 // WriteFrames renders frames in parallel and writes them in order.
 func (t *Train) WriteFrames(w io.Writer, n int) error {
-	workers := runtime.NumCPU()
-	inflight := make(chan struct{}, 2*workers) // bounds memory: frames rendered but not yet written
-	done := make(chan struct{})
-	defer close(done)
-
-	pool := sync.Pool{New: func() any { return image.NewRGBA(image.Rect(0, 0, t.w, t.h)) }}
-	slots := make([]chan *image.RGBA, n)
-	for i := range slots {
-		slots[i] = make(chan *image.RGBA, 1)
-	}
-
-	go func() {
-		for i := range n {
-			select {
-			case inflight <- struct{}{}:
-			case <-done:
-				return
-			}
-			go func() {
-				buf := pool.Get().(*image.RGBA) // the pool only ever holds *image.RGBA
-				t.RenderFrame(buf, i)
-				slots[i] <- buf
-			}()
-		}
-	}()
-
-	for i := range n {
-		buf := <-slots[i]
-		_, err := w.Write(buf.Pix)
-		pool.Put(buf)
-		<-inflight
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	return writeParallel(w, n, t.w, t.h, t.RenderFrame)
 }
 
 // mipChain returns src followed by successive 2x box-filtered halvings,

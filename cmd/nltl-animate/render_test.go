@@ -102,8 +102,11 @@ func TestValidate(t *testing.T) {
 		}, ""},
 		{"grid mixed needs two", func(o *renderOptions) { o.Layout, o.Tiles = layoutGrid, tilesMixed }, "at least 2 images"},
 		{"grid bad tiles", func(o *renderOptions) { o.Layout, o.Tiles = layoutGrid, "random" }, "--tiles"},
-		{"train bad bg", func(o *renderOptions) { o.Layout, o.TrainBG = layoutTrain, "red" }, "--bg"},
+		{"train bad bg", func(o *renderOptions) { o.Layout, o.BG = layoutTrain, "red" }, "--bg"},
 		{"train bad option", func(o *renderOptions) { o.Layout, o.Train.Fog = layoutTrain, 3 }, "fog"},
+		{"layers several images", func(o *renderOptions) { o.Layout, o.ImagePaths = layoutLayers, []string{"a", "b", "c"} }, ""},
+		{"layers bad bg", func(o *renderOptions) { o.Layout, o.BG = layoutLayers, "red" }, "--bg"},
+		{"layers bad spread", func(o *renderOptions) { o.Layout, o.Layers.Spread = layoutLayers, -0.5 }, "spread"},
 		{"no audio", func(o *renderOptions) { o.NoAudio, o.AudioPath, o.BPM = true, "", 120 }, ""},
 		{"no audio without bpm", func(o *renderOptions) { o.NoAudio, o.AudioPath = true, "" }, ""},
 		{"no audio auto bpm", func(o *renderOptions) { o.NoAudio, o.AudioPath, o.AutoBPM = true, "", true }, "needs an audio track"},
@@ -128,12 +131,48 @@ func TestValidate(t *testing.T) {
 
 func TestValidateFillsTrainFromFlags(t *testing.T) {
 	o := opts(layoutTrain, "i.png")
-	o.BPM, o.TrainBG = 128, "#ff0000"
+	o.BPM, o.BG = 128, "#ff0000"
 	if err := o.validate(); err != nil {
 		t.Fatal(err)
 	}
 	if o.Train.BPM != 128 || o.Train.BG != (color.RGBA{R: 255, A: 255}) {
 		t.Errorf("train options not filled: %+v", o.Train)
+	}
+}
+
+func TestValidateFillsLayersFromFlags(t *testing.T) {
+	o := opts(layoutLayers, "a.png", "b.png")
+	o.BPM, o.BG = 140, "#00f"
+	if err := o.validate(); err != nil {
+		t.Fatal(err)
+	}
+	if o.Layers.BPM != 140 || o.Layers.BG != (color.RGBA{B: 255, A: 255}) {
+		t.Errorf("layers options not filled: %+v", o.Layers)
+	}
+}
+
+func TestLayersShowEveryImageAtOnce(t *testing.T) {
+	o := opts(layoutLayers, "a.png", "b.png", "c.png")
+	o.Seed, o.BPM = 4, 120
+	if o.switches() || o.steps() {
+		t.Error("layers show every image at once; nothing switches")
+	}
+	if o.seeded() {
+		t.Error("layers keep the order given, so need no seed without a shade")
+	}
+	if got, want := o.layoutSummary(), "layers — 3 images stacked, the first at the bottom, each moving on its own (spread 1)"; got != want {
+		t.Errorf("summary %q, want %q", got, want)
+	}
+	o.Shaded, o.Layers.Spread = true, 0
+	if !o.seeded() || o.steps() {
+		t.Error("shaded layers use the seed but still do not step")
+	}
+	if got, want := o.layoutSummary(), "layers — 3 images stacked, the first at the bottom, moving together, a shade per layer (seed 4)"; got != want {
+		t.Errorf("summary %q, want %q", got, want)
+	}
+	o.Layers.Spread, o.BG = 0.5, "#fff"
+	if got, want := o.headlessCommand(), "nltl-animate layers --grade muted --motion steady --bpm 120 --seed 4 --spread 0.5 --bg #fff track.wav a.png b.png c.png"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
 
@@ -413,6 +452,20 @@ func TestCLILayouts(t *testing.T) {
 		}
 	})
 
+	t.Run("layers", func(t *testing.T) {
+		args, stdin := runCLI(t, "layers", "--bpm", "120", "--spread", "0.5", audio, red, blue)
+		if argAfter(args, "-i") != "pipe:0" || argAfter(args, "-video_size") != "1080x1080" || stdin != frameBytes {
+			t.Errorf("layers should stream whole frames: %v (stdin %s)", args, stdin)
+		}
+		// Each layer moves in Go; the filter only pulses and grades.
+		if fc := argAfter(args, "-filter_complex"); strings.Contains(fc, "zoompan") || !strings.Contains(fc, "noise=") {
+			t.Errorf("layers filter = %s", fc)
+		}
+		if out := args[len(args)-1]; !strings.HasSuffix(out, "nltl_animate_layers_audio_"+stamp+".mp4") {
+			t.Errorf("output = %s", out)
+		}
+	})
+
 	t.Run("train with several images", func(t *testing.T) {
 		args, stdin := runCLI(t, "train", "--copies", "5", audio, red, blue)
 		if argAfter(args, "-i") != "pipe:0" || stdin != frameBytes {
@@ -593,6 +646,10 @@ func TestLoopFrames(t *testing.T) {
 		{"grid one image shaded", func(o *renderOptions) { o.Layout, o.Shaded = layoutGrid, true }, 90},
 		{"several images shaded", func(o *renderOptions) { o.ImagePaths, o.Shaded = []string{"a", "b"}, true }, 2 * defaultHoldFrames},
 		{"train shaded", func(o *renderOptions) { o.Layout, o.Shaded = layoutTrain, true }, 100},
+		{"layers", func(o *renderOptions) { o.Layout, o.ImagePaths = layoutLayers, []string{"a", "b", "c"} }, 90},
+		{"layers shaded", func(o *renderOptions) {
+			o.Layout, o.ImagePaths, o.Shaded, o.BPM = layoutLayers, []string{"a", "b"}, true, 120
+		}, 90},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

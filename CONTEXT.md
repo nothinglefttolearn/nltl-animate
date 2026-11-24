@@ -7,7 +7,7 @@ Animates still images to music: a track and one or more images become a square v
 ### Arrangement
 
 **Layout**:
-How the images are arranged in the frame and how they get there: one image, a tiled grid, or a perspective track. Says nothing about how the result looks.
+How the images are arranged in the frame and how they get there: one image, a tiled grid, a perspective track, or a stack of layers. Says nothing about how the result looks.
 _Avoid_: Style, mode, scene
 
 **Single**:
@@ -18,6 +18,10 @@ The layout tiling the frame N×N, every tile moving in sync.
 
 **Train**:
 The layout in which copies of the images travel along a perspective track and pass the viewer on the left, like a train going by.
+
+**Layers**:
+The layout stacking every image on top of the others, each filling the frame and moving on its own, so they shift against each other.
+_Avoid_: Overlay, stack, collage
 
 ### Treatment
 
