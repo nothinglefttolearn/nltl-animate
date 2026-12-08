@@ -3,6 +3,7 @@
 Guidance for agents and contributors working in this repository.
 
 - [CONTEXT.md](CONTEXT.md) is the glossary: layout, grade, motion and their parts. Use its terms.
+- [docs/live.md](docs/live.md) is the design and plan for `nltl-live`, a proposed second tool in this repo that plays scenes live from audio input. Not built yet.
 - [docs/adr/](docs/adr/) records decisions that would otherwise look surprising (e.g. [why presets were split into grade and motion](docs/adr/0001-split-presets-into-grade-and-motion.md)).
 
 ## Writing
