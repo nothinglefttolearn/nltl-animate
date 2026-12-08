@@ -256,3 +256,85 @@ func TestPoseAtPhase(t *testing.T) {
 		t.Error("still should not move at any phase")
 	}
 }
+
+// poseAtBefore is PoseAt as it was before it was built on turns, kept to
+// show the rebuild changed nothing.
+func poseAtBefore(m Motion, frame, width, height, bpm int, phase float64) Pose {
+	fpb := framesPerBeat(bpm)
+	on := float64(frame)
+	turn := func(periodFrames float64) float64 { return 2 * math.Pi * (on/periodFrames + phase) }
+	shakePeriod := shakeBeats * fpb
+	return Pose{
+		Zoom: m.baseZoom() + m.Breath/100*math.Sin(turn(m.BreathBeats*fpb)),
+		X:    m.Shake / 100 * float64(width) * math.Sin(turn(shakePeriod)),
+		Y:    m.Shake / 100 * float64(height) * math.Cos(turn(shakePeriod*0.9)),
+	}
+}
+
+func TestPoseAtUnchangedByTurns(t *testing.T) {
+	for _, name := range Names() {
+		m, _ := Get(name)
+		for _, bpm := range []int{0, 125, 138} {
+			for _, phase := range []float64{0, 1.0 / 3, 0.75} {
+				for frame := range 2000 {
+					got := m.PoseAt(frame, 1920, 1080, bpm, phase)
+					want := poseAtBefore(m, frame, 1920, 1080, bpm, phase)
+					if math.Abs(got.Zoom-want.Zoom) > 1e-12 || math.Abs(got.X-want.X) > 1e-9 || math.Abs(got.Y-want.Y) > 1e-9 {
+						t.Fatalf("%s at %d BPM, phase %g, frame %d: %+v, want %+v", name, bpm, phase, frame, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestPeriods(t *testing.T) {
+	m, _ := Get("steady")
+	want := Periods{Breath: 8, ShakeX: 2, ShakeY: 1.8, Pulse: 4}
+	if got := m.Periods(); math.Abs(got.ShakeY-want.ShakeY) > 1e-12 || got.Breath != want.Breath || got.ShakeX != want.ShakeX || got.Pulse != want.Pulse {
+		t.Errorf("steady periods = %+v, want %+v", got, want)
+	}
+}
+
+func TestTurnsAt(t *testing.T) {
+	m, _ := Get("steady")
+	got := m.TurnsAt(4, 0.5)
+	want := Turns{Breath: 4.0/8 + 0.5, ShakeX: 4.0/2 + 0.5, ShakeY: 4/1.8 + 0.5, Pulse: 4.0/4 + 0.5}
+	if math.Abs(got.Breath-want.Breath) > 1e-12 || math.Abs(got.ShakeX-want.ShakeX) > 1e-12 ||
+		math.Abs(got.ShakeY-want.ShakeY) > 1e-12 || math.Abs(got.Pulse-want.Pulse) > 1e-12 {
+		t.Errorf("TurnsAt(4, 0.5) = %+v, want %+v", got, want)
+	}
+}
+
+func TestPoseFromTurns(t *testing.T) {
+	m, _ := Get("steady") // breath 1%, shake 0.2%
+	p := m.PoseFromTurns(Turns{Breath: 0.25, ShakeX: 0.25, ShakeY: 0.5}, 1920, 1080)
+	want := Pose{Zoom: m.baseZoom() + 0.01, X: 0.002 * 1920, Y: -0.002 * 1080}
+	if math.Abs(p.Zoom-want.Zoom) > 1e-12 || math.Abs(p.X-want.X) > 1e-9 || math.Abs(p.Y-want.Y) > 1e-9 {
+		t.Errorf("pose = %+v, want %+v", p, want)
+	}
+	// Whole turns change nothing, so turns can grow without bound.
+	a := m.PoseFromTurns(Turns{Breath: 0.1, ShakeX: 0.2, ShakeY: 0.3}, 1920, 1080)
+	b := m.PoseFromTurns(Turns{Breath: 1000.1, ShakeX: 2000.2, ShakeY: 3000.3}, 1920, 1080)
+	if math.Abs(a.Zoom-b.Zoom) > 1e-9 || math.Abs(a.X-b.X) > 1e-6 || math.Abs(a.Y-b.Y) > 1e-6 {
+		t.Errorf("whole turns moved the pose: %+v vs %+v", a, b)
+	}
+}
+
+func TestPulseFromTurnMatchesPulseExpr(t *testing.T) {
+	m, _ := Get("pound") // 12% pulse every beat
+	if m.PulseExpr(120) != "0.1200*sin(2*PI*t/0.5000)" {
+		t.Fatalf("PulseExpr changed: %s", m.PulseExpr(120))
+	}
+	// At 120 BPM, beat b is at t = b/2 seconds, so the expression is
+	// 0.12*sin(2*PI*b).
+	for _, beat := range []float64{0, 0.25, 0.5, 0.75, 3.1} {
+		want := 0.12 * math.Sin(2*math.Pi*(beat/2)/0.5)
+		if got := m.PulseFromTurn(m.TurnsAt(beat, 0).Pulse); math.Abs(got-want) > 1e-12 {
+			t.Errorf("beat %g: pulse %g, want %g", beat, got, want)
+		}
+	}
+	if still, _ := Get("still"); still.PulseFromTurn(0.25) != 0 {
+		t.Error("still should not pulse")
+	}
+}
