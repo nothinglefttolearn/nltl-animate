@@ -33,6 +33,7 @@ const (
 	layoutSingle layoutName = "single"
 	layoutGrid   layoutName = "grid"
 	layoutTrain  layoutName = "train"
+	layoutLayers layoutName = "layers"
 )
 
 // Grid tile modes when the grid has several images.
@@ -88,9 +89,15 @@ type renderOptions struct {
 	GridN int
 	Tiles string // tilesSame or tilesMixed
 
-	// train (Train.BPM and Train.BG are filled from BPM and TrainBG)
-	Train   layout.TrainOptions
-	TrainBG string
+	// train (Train.BPM and Train.BG are filled from BPM and BG)
+	Train layout.TrainOptions
+
+	// layers (Layers.BPM and Layers.BG are filled from BPM and BG; the
+	// motion and shade at render time)
+	Layers layout.LayersOptions
+
+	// BG is the background color of train and layers.
+	BG string
 }
 
 func defaultRenderOptions() renderOptions {
@@ -101,7 +108,8 @@ func defaultRenderOptions() renderOptions {
 		GridN:      3,
 		Tiles:      tilesSame,
 		Train:      layout.DefaultTrainOptions(),
-		TrainBG:    "#000000",
+		Layers:     layout.DefaultLayersOptions(),
+		BG:         "#000000",
 	}
 }
 
@@ -158,7 +166,7 @@ func customHint(custom int) string {
 }
 
 // validate checks the options that do not need any files. It fills
-// Train.BPM and Train.BG as a side effect, and turns on AutoBPM when there is
+// Train.BPM and Train.BG (and the same in Layers) as a side effect, and turns on AutoBPM when there is
 // audio but no BPM: the tempo is never assumed for a track (unless it is
 // disabled, NoBPM, when nothing follows the beat).
 func (o *renderOptions) validate() error {
@@ -207,7 +215,7 @@ func (o *renderOptions) validate() error {
 			return fmt.Errorf("--tiles must be %q or %q, got %q", tilesSame, tilesMixed, o.Tiles)
 		}
 	case layoutTrain:
-		bg, err := layout.ParseColor(o.TrainBG)
+		bg, err := layout.ParseColor(o.BG)
 		if err != nil {
 			return fmt.Errorf("--bg: %w", err)
 		}
@@ -215,30 +223,46 @@ func (o *renderOptions) validate() error {
 		if err := o.Train.Validate(); err != nil {
 			return fmt.Errorf("train: %w", err)
 		}
+	case layoutLayers:
+		bg, err := layout.ParseColor(o.BG)
+		if err != nil {
+			return fmt.Errorf("--bg: %w", err)
+		}
+		o.Layers.BG, o.Layers.BPM = bg, o.BPM
+		if err := o.Layers.Validate(); err != nil {
+			return fmt.Errorf("layers: %w", err)
+		}
 	default:
 		return fmt.Errorf("unknown layout %q", o.Layout)
 	}
 	return nil
 }
 
-// switches reports whether the clip switches between images over time:
-// single and grid with several images. (Train shows several images at once
+// holds reports whether the layout shows its images in holds, one after
+// another: single and grid. (Train and layers show several images at once
 // instead.)
+func (o *renderOptions) holds() bool {
+	return o.Layout == layoutSingle || o.Layout == layoutGrid
+}
+
+// switches reports whether the clip switches between images over time:
+// single and grid with several images.
 func (o *renderOptions) switches() bool {
-	return len(o.ImagePaths) > 1 && o.Layout != layoutTrain
+	return len(o.ImagePaths) > 1 && o.holds()
 }
 
 // steps reports whether the clip moves through new appearances every hold:
 // switching images, or a shade giving even a single image a new shade on
-// every switch. (Train has its own pace.)
+// every switch. (Train has its own pace; layers stay put.)
 func (o *renderOptions) steps() bool {
-	return o.switches() || o.Shaded && o.Layout != layoutTrain
+	return o.switches() || o.Shaded && o.holds()
 }
 
 // seeded reports whether the clip uses the random seed: for the image order
-// (every layout shuffles several images) or the shades.
+// (single, grid and train shuffle several images; layers keep the order
+// given) or the shades.
 func (o *renderOptions) seeded() bool {
-	return len(o.ImagePaths) > 1 || o.Shaded
+	return len(o.ImagePaths) > 1 && o.Layout != layoutLayers || o.Shaded
 }
 
 // holdFrames is how many frames each image shows: --hold-beats, then
@@ -458,6 +482,19 @@ func (o *renderOptions) videoInput(m motion.Motion, g grade.Grade) (ffmpeg.Optio
 		}
 		return ffmpeg.Options{Frames: src, Filter: layout.Filter(m, g, w, h, o.BPM)}, nil
 
+	case o.Layout == layoutLayers:
+		imgs, err := loadCovered(o.ImagePaths, w, h)
+		if err != nil {
+			return ffmpeg.Options{}, err
+		}
+		layers := o.Layers
+		layers.Motion, layers.BPM, layers.Shade = m, o.BPM, m.Shader(o.Seed)
+		src, err := layout.NewLayers(imgs, layers)
+		if err != nil {
+			return ffmpeg.Options{}, err
+		}
+		return ffmpeg.Options{Frames: src, Filter: layout.LayersFilter(m, g, o.BPM)}, nil
+
 	default:
 		return ffmpeg.Options{ImagePath: o.ImagePaths[0], Filter: layout.Filter(m, g, w, h, o.BPM)}, nil
 	}
@@ -519,6 +556,19 @@ func (o *renderOptions) layoutSummary() string {
 			return fmt.Sprintf("train — %d copies of %d images in random order, %s", o.Train.Copies, n, rate)
 		}
 		return fmt.Sprintf("train — %d copies, %s", o.Train.Copies, rate)
+	case layoutLayers:
+		s := fmt.Sprintf("layers — %d images stacked, the first at the bottom", len(o.ImagePaths))
+		switch {
+		case len(o.ImagePaths) == 1:
+		case o.Layers.Spread == 0:
+			s += ", moving together"
+		default:
+			s += fmt.Sprintf(", each moving on its own (spread %s)", fmtFloat(o.Layers.Spread))
+		}
+		if o.Shaded {
+			s += fmt.Sprintf(", a shade per layer (seed %d)", o.Seed)
+		}
+		return s
 	}
 	return ""
 }
@@ -591,7 +641,10 @@ func (o *renderOptions) headlessCommand() string {
 		flagIf(t.FOV != dt.FOV, "--fov", fmtFloat(t.FOV))
 		flagIf(t.Vanish != dt.Vanish, "--vanish", fmtFloat(t.Vanish))
 		flagIf(t.Fog != dt.Fog, "--fog", fmtFloat(t.Fog))
-		flagIf(o.TrainBG != d.TrainBG, "--bg", o.TrainBG)
+		flagIf(o.BG != d.BG, "--bg", o.BG)
+	case layoutLayers:
+		flagIf(o.Layers.Spread != d.Layers.Spread, "--spread", fmtFloat(o.Layers.Spread))
+		flagIf(o.BG != d.BG, "--bg", o.BG)
 	}
 
 	if !o.NoAudio {
@@ -634,7 +687,7 @@ func renderClip(o *renderOptions, cfg *config.Config) error {
 		if err != nil {
 			return err
 		}
-		o.BPM, o.Train.BPM = bpm, bpm
+		o.BPM, o.Train.BPM, o.Layers.BPM = bpm, bpm, bpm
 	}
 	g, err := resolveGrade(o.GradeName, cfg)
 	if err != nil {

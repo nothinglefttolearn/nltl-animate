@@ -6,6 +6,7 @@ package motion
 
 import (
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"sort"
 	"strings"
@@ -158,6 +159,34 @@ func (m Motion) MoveFilter(width, height, bpm int) string {
 		width, height,
 		zoom, x, y, video.FPS, width, height,
 	)
+}
+
+// Pose is where the breath and shake put a picture at one frame, for
+// layouts that move pictures themselves instead of with MoveFilter.
+type Pose struct {
+	// Zoom is the magnification: at 1 the picture exactly fills the frame.
+	// It never drops below 1 plus the shake's margin, so edges stay out of
+	// view.
+	Zoom float64
+	// X and Y move the view from the picture's center, in pixels of the
+	// unzoomed picture: the picture itself shifts the other way.
+	X, Y float64
+}
+
+// PoseAt is MoveFilter's breath and shake at frame for a width x height
+// picture, with both started phase of the way through their cycles (0–1, so
+// pictures with different phases move against each other in time with the
+// same beat). Phase 0 is exactly MoveFilter's movement.
+func (m Motion) PoseAt(frame, width, height, bpm int, phase float64) Pose {
+	fpb := framesPerBeat(bpm)
+	on := float64(frame)
+	turn := func(periodFrames float64) float64 { return 2 * math.Pi * (on/periodFrames + phase) }
+	shakePeriod := shakeBeats * fpb
+	return Pose{
+		Zoom: m.baseZoom() + m.Breath/100*math.Sin(turn(m.BreathBeats*fpb)),
+		X:    m.Shake / 100 * float64(width) * math.Sin(turn(shakePeriod)),
+		Y:    m.Shake / 100 * float64(height) * math.Cos(turn(shakePeriod*0.9)),
+	}
 }
 
 // PulseExpr is the ffmpeg brightness expression for the pulse, in time t

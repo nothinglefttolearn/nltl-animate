@@ -76,7 +76,7 @@ shuffled order that repeats), or 3 seconds with a single image.
 
 Every clip has a layout, a grade and a motion, chosen separately:
   layout   how the images are arranged: single (this command), or the
-           grid and train subcommands
+           grid, train and layers subcommands
   --grade  how the picture looks (color, softness, vignette, grain)
   --motion how the picture moves with the beat (breath, shake, pulse, and
            shade: every image shown a little lighter or darker)
@@ -111,7 +111,7 @@ form asks for everything.`,
 	addSwitchFlags(root, &opts)
 
 	root.AddCommand(
-		gridCmd(), trainCmd(),
+		gridCmd(), trainCmd(), layersCmd(),
 		gradesCmd(), motionsCmd(),
 	)
 	return root

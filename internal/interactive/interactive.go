@@ -30,6 +30,7 @@ const (
 	LayoutSingle = "single"
 	LayoutGrid   = "grid"
 	LayoutTrain  = "train"
+	LayoutLayers = "layers"
 )
 
 // Choices holds what the user picked in the form.
@@ -124,7 +125,7 @@ func Run(d Defaults) (*Choices, error) {
 		huh.NewGroup(
 			huh.NewMultiSelect[string]().
 				Title("Images").
-				Description("space to toggle, at least 1 — with several, the clip switches between them\n(train: one per car, in random order)").
+				Description("space to toggle, at least 1 — with several, the clip switches between them\n(train: one per car, in random order; layers: stacked, first at the bottom)").
 				Options(fileOptions(imageFiles)...).
 				Validate(validateImages).
 				Value(&imagePaths),
@@ -323,6 +324,7 @@ func layoutOptions() []huh.Option[string] {
 		huh.NewOption("single   the image filling the frame (several: switching between them)", LayoutSingle),
 		huh.NewOption("grid     the image tiled N×N", LayoutGrid),
 		huh.NewOption("train    copies fly past on the left", LayoutTrain),
+		huh.NewOption("layers   the images stacked, each moving on its own", LayoutLayers),
 	}
 }
 

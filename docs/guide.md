@@ -3,7 +3,7 @@
 The full description of what nltl-animate can do. For a quick start, see the [README](../README.md). For every flag and its default, run `nltl-animate --help` or `nltl-animate <layout> --help`.
 
 - [Commands](#commands)
-- [Layouts](#layouts): [switching images](#switching-between-images-single-and-grid), [single](#single), [grid](#grid), [train](#train)
+- [Layouts](#layouts): [switching images](#switching-between-images-single-and-grid), [single](#single), [grid](#grid), [train](#train), [layers](#layers)
 - [Grades](#grades)
 - [Motions](#motions), [shade](#shade)
 - [Custom grades and motions](#custom-grades-and-motions)
@@ -18,6 +18,7 @@ The full description of what nltl-animate can do. For a quick start, see the [RE
 nltl-animate       <audio> <image> [image...] [flags]   # single (default layout)
 nltl-animate grid  <audio> <image> [image...] [flags]
 nltl-animate train <audio> <image> [image...] [flags]
+nltl-animate layers <audio> <image> [image...] [flags]
 nltl-animate --no-audio <image> [image...] [flags]      # silent loop, any layout
 nltl-animate                                            # interactive: asks for everything
 nltl-animate grades                                     # list grades and their dial values
@@ -28,7 +29,7 @@ nltl-animate motions                                    # list motions and their
 
 ## Layouts
 
-Every layout takes one or more images, and every layout gets the grade and the motion. Single and grid switch between several images over time; train puts a different image in each car.
+Every layout takes one or more images, and every layout gets the grade and the motion. Single and grid switch between several images over time; train puts a different image in each car; layers shows them all at once, stacked.
 
 ### Switching between images (single and grid)
 
@@ -91,6 +92,20 @@ The scene is shaped by:
 
 The example above uses `--vanish 0.75 --offset 1`, which spreads the copies out so each one is visible. `nltl-animate train --help` lists the defaults.
 
+### layers
+
+The images stacked on top of each other, each filling the frame like single: the first image at the bottom, the last on top. Use PNGs with transparency (cut-outs, or notebook pages lifted with nltl-image-gen's `nltl-scan --square`) so the layers below show through; `--bg` shows where none of them cover the frame.
+
+Every layer gets the motion's breath and shake on its own: the same tempo and strength, but started at a different point, so the layers drift and breathe against each other while all keeping the beat. `--spread` sets how far apart they are: `1` (the default) spreads them evenly through the cycle, so with three layers each is a third of a breath behind the last; `0` moves them all together, like a single picture. The motion sets how far they move, so a stronger one (`nervous` for drift, `drift` or `restless` for breath) pulls them further apart. The pulse and grade are applied once over the stacked frame, and with a shade every layer gets its own brightness.
+
+```bash
+nltl-animate layers --bpm 120 demo.wav a.png b.png c.png                     # three layers, evenly spread
+nltl-animate layers --motion nervous --bg '#243447' demo.wav a.png b.png c.png
+nltl-animate layers --spread 0.3 demo.wav back.jpg middle.png front.png        # closer together
+```
+
+Three images that complement each other is the usual, but any number works. Images keep the order you give them; `--seed` only picks shades.
+
 ## Grades
 
 A grade is the fixed color and texture of the picture. Nothing in it follows the beat. Every dial is a percentage, and **0 leaves the image untouched**.
@@ -149,7 +164,7 @@ At 138 BPM with `breath_beats: 8`, the breath completes one cycle every ~3.5 sec
 
 ### Shade
 
-With a shade, every image shown is a little lighter or darker than the original, picked at random: each switch in single, each tile at each switch in grid (even with `--tiles same` or a single image), and each car of the train for its whole trip. The image's colors don't change, only its brightness, and it stays that way while the image is on screen. At `shade: 15`, each image is somewhere between 15% darker and 15% lighter. A single image with a shade switches like several images do, every beat with `--bpm` or as set by `--hold`/`--hold-beats`. The shades follow `--seed`.
+With a shade, every image shown is a little lighter or darker than the original, picked at random: each switch in single, each tile at each switch in grid (even with `--tiles same` or a single image), each car of the train for its whole trip, and each layer of layers for the whole clip. The image's colors don't change, only its brightness, and it stays that way while the image is on screen. At `shade: 15`, each image is somewhere between 15% darker and 15% lighter. A single image with a shade switches like several images do, every beat with `--bpm` or as set by `--hold`/`--hold-beats`. The shades follow `--seed`.
 
 ```bash
 nltl-animate grid --n 3 --motion shifting --bpm 120 demo.wav cover.png
@@ -204,6 +219,7 @@ With `--no-audio` there is no audio file: every argument is an image, and the ou
 
 - **Several images (single, grid):** the clip is one pass through the images. They are shuffled once (by `--seed`) and each is shown once, for `--hold`/`--hold-beats`, so playing it on repeat shows the same sequence over and over, with the loop point falling exactly on an image switch. With `--tiles mixed` there is one step per image, and every tile also changes image at the loop point.
 - **One image (single, grid):** 3 seconds, long enough for the motion's breath and shake to read as movement. With a shade, it is rounded up to whole switches.
+- **layers:** 3 seconds, like one image.
 - **train:** as long as it takes one car per image to pass (at least 3 seconds with one image), so the loop is one pass of the shuffled order. The speed is nudged slightly so that is a whole number of frames, and the last frame leads straight back into the first.
 
 Shades repeat with the loop, so no tile or car changes brightness at the loop point. The motion's breath, shake and pulse are not matched up at the loop point; they are jumpy anyway. With no audio there is nothing to detect a tempo from: `--bpm <number>` sets the tempo of the motion and switching, and without it the motion runs at 120 BPM and images switch every half second. `--bpm auto` needs audio. `--preview` stops at 10 seconds, which cuts long loops short.

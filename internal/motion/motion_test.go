@@ -1,6 +1,7 @@
 package motion
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -225,5 +226,33 @@ func TestShaderGains(t *testing.T) {
 	}
 	if s.Gain(0, 0) == s.Gain(1, 0) {
 		t.Error("consecutive appearances got the same shade")
+	}
+}
+
+func TestPoseAtMatchesMoveFilter(t *testing.T) {
+	m, _ := Get("steady") // breath 1% every 8 beats (120 frames at 120 BPM), shake 0.2%
+	start := m.PoseAt(0, 1080, 1080, 120, 0)
+	if start.Zoom != m.baseZoom() || start.X != 0 || math.Abs(start.Y-2.16) > 1e-9 {
+		t.Errorf("frame 0 = %+v, want zoom %g, x 0, y 2.16 (sin 0, cos 0)", start, m.baseZoom())
+	}
+	// A quarter of the breath in, the zoom is at its widest.
+	if got := m.PoseAt(30, 1080, 1080, 120, 0).Zoom; math.Abs(got-(m.baseZoom()+0.01)) > 1e-9 {
+		t.Errorf("zoom at a quarter breath = %g", got)
+	}
+}
+
+func TestPoseAtPhase(t *testing.T) {
+	m, _ := Get("steady")
+	// A phase is a head start: a quarter cycle ahead is a quarter breath
+	// (30 frames) later.
+	if a, b := m.PoseAt(0, 1080, 1080, 120, 0.25).Zoom, m.PoseAt(30, 1080, 1080, 120, 0).Zoom; math.Abs(a-b) > 1e-9 {
+		t.Errorf("phase 0.25 zoom %g, want %g", a, b)
+	}
+	// A whole cycle changes nothing.
+	if a, b := m.PoseAt(7, 1080, 1080, 120, 1), m.PoseAt(7, 1080, 1080, 120, 0); math.Abs(a.Zoom-b.Zoom) > 1e-9 || math.Abs(a.X-b.X) > 1e-9 {
+		t.Errorf("phase 1 = %+v, phase 0 = %+v", a, b)
+	}
+	if still, _ := Get("still"); still.PoseAt(13, 1080, 1080, 120, 0.4) != (Pose{Zoom: 1}) {
+		t.Error("still should not move at any phase")
 	}
 }

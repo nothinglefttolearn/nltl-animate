@@ -17,7 +17,7 @@ Turn a track and a few still images into a square music video: the images breath
 
 Every clip combines three separate choices:
 
-- a **layout**: how the images are arranged (`single`, `grid` or `train`, above);
+- a **layout**: how the images are arranged (`single`, `grid` or `train`, above, or `layers`: several images stacked, each moving on its own);
 - a **grade**: how the picture looks (contrast, color, softness, vignette, grain);
 - a **motion**: how it moves with the beat (breath, shake, pulse, shade).
 
@@ -89,9 +89,10 @@ nltl-animate --bpm 138 --hold-beats 4 track.wav frames/*.png     # every 4 beats
 ```bash
 nltl-animate grid --n 3 --tiles mixed --bpm 138 track.wav frames/*.png   # a different image per tile
 nltl-animate train --bpm 138 track.wav logo.png                          # one copy passes per beat
+nltl-animate layers --bpm 138 track.wav a.png b.png c.png                # stacked, moving against each other
 ```
 
-The train works best with a PNG with transparency, such as a logo or a cut-out.
+The train and layers work best with PNGs with transparency, such as a logo or a cut-out.
 
 ### Silent Loops
 

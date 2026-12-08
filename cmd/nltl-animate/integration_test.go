@@ -42,6 +42,7 @@ func TestIntegrationNoAudioLoops(t *testing.T) {
 		{"several images", []string{"--hold", "5", red, blue, half}, "cycle_loop_noaudio", 15},
 		{"grid mixed", []string{"grid", "--n", "2", "--tiles", "mixed", "--hold", "3", red, blue, half}, "grid2_mixed_loop_noaudio", 9},
 		{"train", []string{"train", "--bpm", "138", red, half}, "train_loop_noaudio", 26},
+		{"layers", []string{"layers", "--bpm", "120", red, half, blue}, "layers_loop_noaudio", 90},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -86,6 +87,7 @@ func TestIntegrationRenderEveryLayout(t *testing.T) {
 		{"grid same", []string{"grid", "--n", "2", "--bpm", "120", audio, red, blue}, "grid2_audio_preview", 1080, 1080},
 		{"grid mixed", []string{"grid", "--n", "3", "--tiles", "mixed", "--bpm", "128", audio, red, blue, half}, "grid3_mixed_audio_preview", 1080, 1080},
 		{"train", []string{"train", "--bpm", "140", audio, half}, "train_audio_preview", 1080, 1080},
+		{"layers", []string{"layers", "--bpm", "128", audio, red, half}, "layers_audio_preview", 1080, 1080},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
