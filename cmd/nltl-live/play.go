@@ -29,8 +29,17 @@ phrase boundaries with a crossfade, the text coming round every so often.
 The beat comes from listening to the recording, as it will from the mixer:
 the scenes breathe freely until the beat is found, then in time with it.
 
-Every image is loaded before the music starts. Q or Escape quits. Only on
-macOS for now.`,
+Every image is loaded before the music starts. The terminal shows what's
+playing and how the beat is followed. Keys work in the terminal and in the
+window alike:
+
+  → / ←   next or previous scene now      H   hold this scene
+  B       blackout, and back               N   show the text now
+  ] / [   double or halve the tempo       T   tap along (4 taps or more)
+  1       the beat now is beat one         2   move the beat half a beat
+  = / -   intensity up or down             Q   twice within 2 s: quit
+
+Only on macOS for now.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true

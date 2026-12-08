@@ -224,3 +224,36 @@ func TestTextQuad(t *testing.T) {
 		t.Errorf("text shake %g, image %g", dt, d)
 	}
 }
+
+func TestIntensity(t *testing.T) {
+	sc := single(t, "nervous", 3)
+	sc.Motion.Shade = 20
+	frame := func(k float64) Frame {
+		p := NewPlayer(sc)
+		p.SetIntensity(k)
+		p.Frame(clock.State{Beat: 0}, 1920, 1080)
+		return p.Frame(clock.State{Beat: 0.7}, 1920, 1080)
+	}
+	as, half, still := frame(1), frame(0.5), frame(0)
+	// Still: the frame exactly, no pulse, no shade.
+	l := still.Layers[0]
+	if l.Quad != (Quad{Width: 1920, Height: 1080}) || l.Gain != 1 || still.Look.Brightness != 0 {
+		t.Errorf("intensity 0: %+v, brightness %g", l, still.Look.Brightness)
+	}
+	// Half: half the pulse and the shade, and the same cycles (the periods
+	// aren't scaled).
+	if math.Abs(half.Look.Brightness-as.Look.Brightness/2) > 1e-12 || as.Look.Brightness == 0 {
+		t.Errorf("pulse at half intensity %g, as designed %g", half.Look.Brightness, as.Look.Brightness)
+	}
+	if g, a := half.Layers[0].Gain-1, as.Layers[0].Gain-1; math.Abs(g-a/2) > 1e-12 || a == 0 {
+		t.Errorf("shade at half intensity %g, as designed %g", g, a)
+	}
+	if s := Scale(sc.Motion, 0.5); s.BreathBeats != sc.Motion.BreathBeats || s.Breath != sc.Motion.Breath/2 || s.Shake != sc.Motion.Shake/2 {
+		t.Errorf("scaled motion %+v", s)
+	}
+	p := NewPlayer(sc)
+	p.SetIntensity(-1)
+	if p.intensity != 0 {
+		t.Error("negative intensity")
+	}
+}

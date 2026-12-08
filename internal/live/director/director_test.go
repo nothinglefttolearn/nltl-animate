@@ -17,6 +17,18 @@ func scenes(bars ...int) []set.Scene {
 	return out
 }
 
+// under is the scene fading out under the current one, and its instance,
+// or -1 and 0; mix is how far the current one has faded in.
+func under(n Now) (scene, instance int) {
+	if len(n.Showing) < 2 {
+		return -1, 0
+	}
+	u := n.Showing[len(n.Showing)-2]
+	return u.Scene, u.Instance
+}
+
+func mix(n Now) float64 { return n.Showing[len(n.Showing)-1].Mix }
+
 // run plays d from beat 0 to to at a steady 2 beats a second, in mode,
 // with bars counted from beat origin, calling fn every frame at 60 fps.
 func run(d *Director, to, origin float64, mode clock.Mode, fn func(clock.State, Now)) {
@@ -99,22 +111,22 @@ func TestCrossfade(t *testing.T) {
 		}
 	})
 	first := mixes[0]
-	if first.Scene != 1 || first.Previous != 0 || first.PreviousInstance != 1 || first.Mix > 0.01 {
+	if ps, pi := under(first); first.Scene != 1 || ps != 0 || pi != 1 || mix(first) > 0.01 {
 		t.Errorf("crossfade start: %+v", first)
 	}
 	mid := mixes[len(mixes)/2]
-	if mid.Mix < 0.4 || mid.Mix > 0.6 {
+	if mix(mid) < 0.4 || mix(mid) > 0.6 {
 		t.Errorf("half way: %+v", mid)
 	}
 	last := mixes[len(mixes)-1]
-	if last.Previous != -1 || last.Mix != 1 || last.PreviousInstance != 0 {
+	if ps, _ := under(last); ps != -1 || mix(last) != 1 || len(last.Showing) != 1 {
 		t.Errorf("after the crossfade: %+v", last)
 	}
 	// A crossfade of 0 is a cut.
 	s.Scenes[1].CrossfadeBeats = 0
 	d = New(s)
 	run(d, 6, 0, clock.Locked, func(st clock.State, n Now) {
-		if n.Previous != -1 || n.Mix != 1 {
+		if len(n.Showing) != 1 || mix(n) != 1 {
 			t.Fatalf("a cut faded: %+v", n)
 		}
 	})
@@ -199,7 +211,7 @@ func TestTextSkipsItsTurn(t *testing.T) {
 	run(d, 60, 0, clock.Locked, func(st clock.State, n Now) {
 		if n.TextAlpha > 0 && first < 0 {
 			first = st.Beat
-			if n.TextInstance != n.Instance || n.Previous != -1 {
+			if n.TextInstance != n.Instance || len(n.Showing) != 1 {
 				t.Errorf("text should be on the new scene, after the fade: %+v", n)
 			}
 		}
@@ -247,7 +259,7 @@ func TestTextLeavesWithItsScene(t *testing.T) {
 	run(d, 60, 0, clock.Locked, func(st clock.State, n Now) {
 		// The text starts at beat 32 on scene 1 and would run to 48; from
 		// 36 scene 1 is fading out, and the text goes with it.
-		if st.Beat > 37 && st.Beat < 44 && (n.TextInstance != 1 || n.Previous != 0) {
+		if ps, _ := under(n); st.Beat > 37 && st.Beat < 44 && (n.TextInstance != 1 || ps != 0) {
 			t.Fatalf("at %g the text should still be on the scene fading out: %+v", st.Beat, n)
 		}
 		if st.Beat > 44.1 && n.TextAlpha != 0 {

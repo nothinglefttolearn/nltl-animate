@@ -62,5 +62,9 @@ func (f *Follower) At(t float64) clock.State {
 	return f.clock.Advance(t)
 }
 
+// Clock is the clock being advanced, for its manual adjustments (Double,
+// Tap, ...). They take effect from the next At.
+func (f *Follower) Clock() *clock.Clock { return f.clock }
+
 // Snapshot is the tracker's latest.
 func (f *Follower) Snapshot() beat.Snapshot { return f.last }

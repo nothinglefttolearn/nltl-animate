@@ -5,19 +5,23 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
+	"sync"
+	"sync/atomic"
 	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/audio"
 
 	"github.com/nothinglefttolearn/nltl-animate/internal/ffmpeg"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/assets"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/beat"
-	"github.com/nothinglefttolearn/nltl-animate/internal/live/clock"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/compose"
-	"github.com/nothinglefttolearn/nltl-animate/internal/live/director"
-	"github.com/nothinglefttolearn/nltl-animate/internal/live/follow"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/control"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/screen"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/show"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/status"
 )
 
 // playbackRate is the speakers' sample rate.
@@ -32,9 +36,53 @@ func runPlay(o playOptions) error {
 		fmt.Println(warn)
 		s.Text = nil
 	}
-	f, err := follow.New(s.Beat, s.Clock)
+
+	// The terminal: a status with its keys when it's a terminal, else just
+	// the log.
+	actions := make(chan control.Action, 64)
+	var current atomic.Pointer[status.Snapshot]
+	var term *tea.Program
+	logf := func(t float64, line string) { fmt.Printf("%s  %s\n", clockTime(t), line) }
+	// The log's lines wait here for the status to print them, so drawing
+	// never waits for the terminal.
+	var logMu sync.Mutex
+	var logLines []string
+	takeLog := func() []string {
+		logMu.Lock()
+		defer logMu.Unlock()
+		out := logLines
+		logLines = nil
+		return out
+	}
+	// The show logs through logf, whichever it ends up being. Its first
+	// status is there before the terminal's status asks for one.
+	sh, err := show.New(s, o.audio, func(t float64, line string) { logf(t, line) })
 	if err != nil {
 		return err
+	}
+	first := sh.Status(time.Now())
+	current.Store(&first)
+
+	if isTerminal(os.Stdin) && isTerminal(os.Stdout) {
+		term = tea.NewProgram(status.NewModel(
+			func() status.Snapshot {
+				if s := current.Load(); s != nil {
+					return *s
+				}
+				return status.Snapshot{}
+			},
+			takeLog,
+			func(a control.Action) {
+				select {
+				case actions <- a:
+				default: // keys faster than frames: drop
+				}
+			}))
+		logf = func(t float64, line string) {
+			logMu.Lock()
+			defer logMu.Unlock()
+			logLines = append(logLines, clockTime(t)+"  "+line)
+		}
 	}
 
 	// The speakers play one decoding of the recording...
@@ -48,9 +96,9 @@ func runPlay(o playOptions) error {
 		return err
 	}
 
-	// ...and the tracker hears another, handed over in Update so the
-	// follower stays on one goroutine. The decoder runs ahead and waits
-	// when the channel is full.
+	// ...and the tracker hears another, handed over in Update so the show
+	// stays on one goroutine. The decoder runs ahead and waits when the
+	// channel is full.
 	blocks := make(chan []float32, 64)
 	done := make(chan struct{})
 	decodeErr := make(chan error, 1)
@@ -67,20 +115,17 @@ func runPlay(o playOptions) error {
 	}()
 	defer close(done)
 
-	dir := director.New(s)
-	players := compose.NewPlayers(s)
 	prepare := func(w, h int) (*assets.Assets, error) {
 		start := time.Now()
 		a, err := assets.Load(s, w, h, font, nil)
 		if err == nil {
-			fmt.Printf("loaded the Set's images at %dx%d in %.1f s (%d MB)\n",
-				w, h, time.Since(start).Seconds(), a.Bytes()>>20)
+			logf(0, fmt.Sprintf("loaded the Set's images at %dx%d in %.1f s (%d MB)",
+				w, h, time.Since(start).Seconds(), a.Bytes()>>20))
 		}
 		return a, err
 	}
-	lastMode, lastInstance := clock.Mode(-1), 0
 	started := false
-	next := func(w, h int) (compose.Draw, error) {
+	next := func(w, h int, keys []string) (compose.Draw, error) {
 		if !started {
 			player.Play()
 			started = true
@@ -92,31 +137,49 @@ func runPlay(o playOptions) error {
 				if !ok {
 					break drain
 				}
-				f.Feed(b)
+				sh.Feed(b)
 			default:
 				break drain
 			}
 		}
+		// Keys from the window, then from the terminal.
+		now := time.Now()
+		for _, k := range keys {
+			if a, ok := control.ForKey(k); ok && sh.Act(a, now) {
+				return compose.Draw{}, screen.ErrQuit
+			}
+		}
+	actions:
+		for {
+			select {
+			case a := <-actions:
+				if sh.Act(a, now) {
+					return compose.Draw{}, screen.ErrQuit
+				}
+			default:
+				break actions
+			}
+		}
 		t := player.Position().Seconds()
-		st := f.At(t)
-		now := dir.At(st)
-		if st.Mode != lastMode {
-			lastMode = st.Mode
-			fmt.Printf("%s  %-8s %.1f BPM\n", clockTime(t), st.Mode, st.Rate*60)
-		}
-		if now.Instance != lastInstance {
-			lastInstance = now.Instance
-			fmt.Printf("%s  scene %d/%d %q\n", clockTime(t), now.Scene+1, len(s.Scenes), s.Scenes[now.Scene].Name)
-		}
+		d := sh.Frame(t, w, h)
+		st := sh.Status(now)
+		current.Store(&st)
 		if !player.IsPlaying() && t > 0 {
 			return compose.Draw{}, ebiten.Termination // the recording ended
 		}
-		return players.Draw(now, st, w, h), nil
+		return d, nil
 	}
 
 	game, err := screen.NewGame(prepare, next)
 	if err != nil {
 		return err
+	}
+	termDone := make(chan struct{})
+	if term != nil {
+		go func() {
+			_, _ = term.Run()
+			close(termDone)
+		}()
 	}
 	ebiten.SetWindowTitle("nltl-live")
 	ebiten.SetWindowSize(1280, 720)
@@ -128,6 +191,13 @@ func runPlay(o playOptions) error {
 		err = nil
 	}
 	player.PauseAndStopReading()
+	if term != nil {
+		term.Quit()
+		<-termDone
+		for _, line := range takeLog() {
+			fmt.Println(line)
+		}
+	}
 	select {
 	case derr := <-decodeErr:
 		if derr != nil && !errors.Is(derr, errStopped) && err == nil {
