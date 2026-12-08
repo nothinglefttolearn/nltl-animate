@@ -4,9 +4,13 @@
 package scene
 
 import (
-	"github.com/nothinglefttolearn/nltl-animate/internal/grade"
+	"math"
+	"math/rand/v2"
+
+	"github.com/nothinglefttolearn/nltl-animate/internal/layout"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/clock"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/look"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/set"
 	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
 )
 
@@ -59,13 +63,14 @@ func FreeMotion(m motion.Motion) motion.Motion {
 	return m
 }
 
-// Single is a scene with the single layout and one image.
-type Single struct {
-	Motion motion.Motion
-	// FreeMotion takes over from Motion as the clock goes free (see
-	// FreeMotion for the usual choice).
-	FreeMotion motion.Motion
-	Grade      grade.Grade
+// Layer is one image drawn in a frame: which of the scene's images (each
+// fitted to the output first), where, how opaque, and its shade (a gain on
+// its brightness, 1 for none).
+type Layer struct {
+	Image int
+	Quad  Quad
+	Alpha float64
+	Gain  float64
 }
 
 // Quad is where an image's corners go, in output pixels: its top-left
@@ -74,23 +79,36 @@ type Quad struct {
 	Left, Top, Width, Height float64
 }
 
-// Frame is everything drawn for one moment.
+// Frame is everything drawn for one moment of one scene, bottom layer
+// first.
 type Frame struct {
-	Image Quad
-	Look  look.Params
+	Layers []Layer
+	Look   look.Params
+	// Text is where the Set's text goes (an image the output's size, like
+	// the scene's images), if it shows: it moves with the breath, with half
+	// the shake, so it stays readable.
+	Text Quad
 }
 
-// Player plays a scene, advancing its oscillators with the clock.
+// Player plays one start of a scene, advancing its oscillators with the
+// clock. A scene that comes round again gets a new Player.
 type Player struct {
-	scene    Single
+	scene    set.Scene
 	osc      Oscillators
+	shader   motion.Shader
+	order    *order
+	start    float64
 	lastBeat float64
 	started  bool
 }
 
-// NewPlayer plays s.
-func NewPlayer(s Single) *Player {
-	return &Player{scene: s}
+// NewPlayer plays sc.
+func NewPlayer(sc set.Scene) *Player {
+	return &Player{
+		scene:  sc,
+		shader: sc.Motion.Shader(sc.Seed),
+		order:  newOrder(len(sc.Images), sc.Seed),
+	}
 }
 
 // Frame advances the scene to the clock's state and says what to draw on a
@@ -98,18 +116,75 @@ func NewPlayer(s Single) *Player {
 // frames (a window being resized) without disturbing the motion.
 func (p *Player) Frame(s clock.State, w, h int) Frame {
 	m := Blend(p.scene.Motion, p.scene.FreeMotion, s.FreeWeight)
-	if p.started {
+	if !p.started {
+		p.started, p.start = true, s.Beat
+	} else {
 		p.osc.Advance(max(0, s.Beat-p.lastBeat), m.Periods())
 	}
-	p.started, p.lastBeat = true, s.Beat
+	p.lastBeat = s.Beat
 
 	turns := p.osc.Turns(0)
-	l := look.ForGrade(p.scene.Grade, h)
-	l.Brightness = m.PulseFromTurn(turns.Pulse)
-	return Frame{
-		Image: Place(m.PoseFromTurns(turns, w, h), w, h),
-		Look:  l,
+	f := Frame{Look: look.ForGrade(p.scene.Grade, h)}
+	f.Look.Brightness = m.PulseFromTurn(turns.Pulse)
+
+	textPose := m.PoseFromTurns(turns, w, h)
+	textPose.X, textPose.Y = textPose.X/2, textPose.Y/2
+	f.Text = Place(textPose, w, h)
+
+	switch p.scene.Layout {
+	case set.Layers:
+		n := len(p.scene.Images)
+		for i := range n {
+			pose := m.PoseFromTurns(p.osc.Turns(layout.LayerPhase(i, n, p.scene.Spread)), w, h)
+			f.Layers = append(f.Layers, Layer{Image: i, Quad: Place(pose, w, h), Alpha: 1, Gain: p.shader.Gain(i, 0)})
+		}
+	default: // single
+		q := Place(m.PoseFromTurns(turns, w, h), w, h)
+		beat := s.Beat - p.start
+		k := int(math.Floor(beat / p.scene.HoldBeats))
+		cur := Layer{Image: p.order.at(k), Quad: q, Alpha: 1, Gain: p.shader.Gain(k, 0)}
+		// A switch cuts in locked time and dissolves over a beat in free
+		// time, in proportion as the clock goes free.
+		if into := beat - float64(k)*p.scene.HoldBeats; k > 0 && into < s.FreeWeight {
+			f.Layers = append(f.Layers, Layer{Image: p.order.at(k - 1), Quad: q, Alpha: 1, Gain: p.shader.Gain(k-1, 0)})
+			cur.Alpha = into / s.FreeWeight
+		}
+		f.Layers = append(f.Layers, cur)
 	}
+	return f
+}
+
+// order is the single layout's image for each appearance: a random one,
+// never the same twice in a row, exactly as nltl-animate's layout.Sequence
+// picks them for the same seed.
+type order struct {
+	n     int
+	rng   *rand.Rand
+	picks []int
+}
+
+func newOrder(n int, seed uint64) *order {
+	return &order{n: n, rng: rand.New(rand.NewPCG(seed, 0x6e6c746c))} //nolint:gosec // visual randomness, not security
+}
+
+func (o *order) at(k int) int {
+	if o.n < 2 || k < 0 {
+		return 0
+	}
+	for len(o.picks) <= k {
+		var next int
+		if len(o.picks) == 0 {
+			next = o.rng.IntN(o.n)
+		} else {
+			prev := o.picks[len(o.picks)-1]
+			next = o.rng.IntN(o.n - 1)
+			if next >= prev {
+				next++ // skip prev: uniform over the other images
+			}
+		}
+		o.picks = append(o.picks, next)
+	}
+	return o.picks[k]
 }
 
 // Place is where an image fitted to w x h goes for pose: the view centered

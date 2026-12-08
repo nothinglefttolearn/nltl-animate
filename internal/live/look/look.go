@@ -144,6 +144,35 @@ func Apply(src *image.RGBA, p Params, rng *rand.Rand) *image.RGBA {
 	return dst
 }
 
+// Blur is the look's blur alone, the renderer's first pass (anything drawn
+// after it, like the text, stays sharp). The blur is linear, so blurring
+// RGB is blurring YUV. src is taken as opaque.
+func Blur(src *image.RGBA, p Params) *image.RGBA {
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	px := make([][3]float64, w*h)
+	for y := range h {
+		for x := range w {
+			c := src.RGBAAt(b.Min.X+x, b.Min.Y+y)
+			px[y*w+x] = [3]float64{float64(c.R), float64(c.G), float64(c.B)}
+		}
+	}
+	px = blur(px, w, h, p)
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	to8 := func(v float64) uint8 { return uint8(math.Round(clip(v))) }
+	for i, v := range px {
+		dst.SetRGBA(i%w, i/w, color.RGBA{to8(v[0]), to8(v[1]), to8(v[2]), 255})
+	}
+	return dst
+}
+
+// Grade is the rest of the look after the blur: the renderer's second
+// pass. Apply is Grade of Blur.
+func Grade(src *image.RGBA, p Params, rng *rand.Rand) *image.RGBA {
+	p.BlurNu, p.BlurRadius = 0, 0
+	return Apply(src, p, rng)
+}
+
 // ApplyYUV is Apply on a w x h frame of 8-bit-scale YUV, row by row: the
 // filters alone, without converting from and to RGB.
 func ApplyYUV(yuv [][3]float64, w, h int, p Params, rng *rand.Rand) [][3]float64 {

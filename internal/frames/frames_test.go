@@ -89,3 +89,36 @@ func TestLoad(t *testing.T) {
 		t.Error("expected decode error")
 	}
 }
+
+func TestContain(t *testing.T) {
+	red := image.NewRGBA(image.Rect(0, 0, 100, 100))
+	for i := range red.Pix {
+		red.Pix[i] = []byte{255, 0, 0, 255}[i%4]
+	}
+	// A square in a wide frame: full height, centered, clear at the sides.
+	out := Contain(red, 160, 90)
+	if out.Bounds() != image.Rect(0, 0, 160, 90) {
+		t.Fatalf("bounds %v", out.Bounds())
+	}
+	if c := out.RGBAAt(80, 45); c.R != 255 || c.A != 255 {
+		t.Errorf("center %v", c)
+	}
+	if c := out.RGBAAt(5, 45); c.A != 0 {
+		t.Errorf("left edge should be clear: %v", c)
+	}
+	if c := out.RGBAAt(80, 1); c.A != 255 {
+		t.Errorf("full height: top %v", c)
+	}
+	// A wide image in a square frame: full width, clear above and below.
+	wide := image.NewRGBA(image.Rect(0, 0, 200, 50))
+	for i := range wide.Pix {
+		wide.Pix[i] = 255
+	}
+	out = Contain(wide, 100, 100)
+	if c := out.RGBAAt(50, 5); c.A != 0 {
+		t.Errorf("top should be clear: %v", c)
+	}
+	if c := out.RGBAAt(2, 50); c.A != 255 {
+		t.Errorf("full width: left %v", c)
+	}
+}

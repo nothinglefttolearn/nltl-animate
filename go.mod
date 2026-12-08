@@ -6,6 +6,7 @@ require (
 	github.com/charmbracelet/huh v1.0.0
 	github.com/charmbracelet/lipgloss v1.1.0
 	github.com/hajimehoshi/ebiten/v2 v2.10.7
+	github.com/nothinglefttolearn/nltl-values v0.6.0
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/image v0.48.0
 	gopkg.in/yaml.v3 v3.0.1

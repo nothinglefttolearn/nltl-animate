@@ -11,11 +11,12 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/audio"
 
 	"github.com/nothinglefttolearn/nltl-animate/internal/ffmpeg"
-	"github.com/nothinglefttolearn/nltl-animate/internal/frames"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/assets"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/beat"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/clock"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/compose"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/director"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/follow"
-	"github.com/nothinglefttolearn/nltl-animate/internal/live/scene"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/screen"
 )
 
@@ -25,11 +26,13 @@ const playbackRate = 44100
 var errStopped = errors.New("stopped")
 
 func runPlay(o playOptions) error {
-	img, err := frames.Load(o.image)
-	if err != nil {
-		return err
+	s := o.set
+	font, warn := sansFont(s)
+	if warn != "" {
+		fmt.Println(warn)
+		s.Text = nil
 	}
-	f, err := follow.New(o.beat, o.clock)
+	f, err := follow.New(s.Beat, s.Clock)
 	if err != nil {
 		return err
 	}
@@ -52,9 +55,9 @@ func runPlay(o playOptions) error {
 	done := make(chan struct{})
 	decodeErr := make(chan error, 1)
 	go func() {
-		decodeErr <- ffmpeg.StreamMono(o.audio, beat.SampleRate, func(s []float32) error {
+		decodeErr <- ffmpeg.StreamMono(o.audio, beat.SampleRate, func(b []float32) error {
 			select {
-			case blocks <- append([]float32(nil), s...):
+			case blocks <- append([]float32(nil), b...):
 				return nil
 			case <-done:
 				return errStopped
@@ -64,10 +67,20 @@ func runPlay(o playOptions) error {
 	}()
 	defer close(done)
 
-	sc := scene.NewPlayer(o.scene)
-	var last clock.Mode = -1
+	dir := director.New(s)
+	players := compose.NewPlayers(s)
+	prepare := func(w, h int) (*assets.Assets, error) {
+		start := time.Now()
+		a, err := assets.Load(s, w, h, font, nil)
+		if err == nil {
+			fmt.Printf("loaded the Set's images at %dx%d in %.1f s (%d MB)\n",
+				w, h, time.Since(start).Seconds(), a.Bytes()>>20)
+		}
+		return a, err
+	}
+	lastMode, lastInstance := clock.Mode(-1), 0
 	started := false
-	game, err := screen.NewGame(img, func(w, h int) (scene.Frame, error) {
+	next := func(w, h int) (compose.Draw, error) {
 		if !started {
 			player.Play()
 			started = true
@@ -85,23 +98,28 @@ func runPlay(o playOptions) error {
 			}
 		}
 		t := player.Position().Seconds()
-		s := f.At(t)
-		if s.Mode != last {
-			last = s.Mode
-			fmt.Printf("%s  %-8s %.1f BPM\n", clockTime(t), s.Mode, s.Rate*60)
+		st := f.At(t)
+		now := dir.At(st)
+		if st.Mode != lastMode {
+			lastMode = st.Mode
+			fmt.Printf("%s  %-8s %.1f BPM\n", clockTime(t), st.Mode, st.Rate*60)
+		}
+		if now.Instance != lastInstance {
+			lastInstance = now.Instance
+			fmt.Printf("%s  scene %d/%d %q\n", clockTime(t), now.Scene+1, len(s.Scenes), s.Scenes[now.Scene].Name)
 		}
 		if !player.IsPlaying() && t > 0 {
-			return scene.Frame{}, ebiten.Termination // the recording ended
+			return compose.Draw{}, ebiten.Termination // the recording ended
 		}
-		return sc.Frame(s, w, h), nil
-	})
+		return players.Draw(now, st, w, h), nil
+	}
+
+	game, err := screen.NewGame(prepare, next)
 	if err != nil {
 		return err
 	}
-
 	ebiten.SetWindowTitle("nltl-live")
 	ebiten.SetWindowSize(1280, 720)
-	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeEnabled)
 	ebiten.SetFullscreen(o.fullscreen)
 	ebiten.SetTPS(60)
 	start := time.Now()

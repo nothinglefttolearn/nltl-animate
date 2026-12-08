@@ -1,0 +1,415 @@
+// Package set loads a Set: what is prepared for a gig, an ordered list of
+// scenes plus settings for the whole set, in one YAML file. See
+// docs/live.md, "The Set file", and CONTEXT.md.
+package set
+
+import (
+	"bytes"
+	hexpkg "encoding/hex"
+	"errors"
+	"fmt"
+	"image/color"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	values "github.com/nothinglefttolearn/nltl-values/go"
+
+	"github.com/nothinglefttolearn/nltl-animate/internal/config"
+	"github.com/nothinglefttolearn/nltl-animate/internal/grade"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/beat"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/clock"
+	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
+)
+
+// Layouts the live tool can play so far.
+const (
+	Single = "single"
+	Layers = "layers"
+)
+
+// How an image is fitted to the output before it moves.
+const (
+	// Cover crops the image to fill the frame.
+	Cover = "cover"
+	// Contain shows all of it, on the Set's background.
+	Contain = "contain"
+)
+
+// What happens after the last scene.
+const (
+	Loop    = "loop"
+	Shuffle = "shuffle"
+	Hold    = "hold"
+)
+
+// Set is a loaded, checked Set file.
+type Set struct {
+	// Path is the file it came from.
+	Path string
+
+	Beat  beat.Config
+	Clock clock.Config
+	// PhraseBars is how long a phrase is: scenes change on phrase
+	// boundaries in locked time.
+	PhraseBars int
+	// Background shows wherever no image covers the frame.
+	Background color.RGBA
+	// End is what happens after the last scene: Loop, Shuffle or Hold.
+	End string
+	// Text is the Set's words, or nil for none.
+	Text   *Text
+	Scenes []Scene
+}
+
+// Text is shown now and then over the whole Set (CONTEXT.md: Text).
+type Text struct {
+	Words string
+	// EveryBars is how often it comes round; Bars is how long it shows.
+	EveryBars int
+	Bars      int
+	Color     color.RGBA
+}
+
+// Scene is one entry in a Set (CONTEXT.md: Scene).
+type Scene struct {
+	Name   string
+	Layout string
+	// Images are absolute paths, globs expanded, in order.
+	Images []string
+	// HoldBeats is how long single shows each image before switching.
+	HoldBeats float64
+	// Spread is how far apart in their cycles layers move (0–1).
+	Spread     float64
+	Grade      grade.Grade
+	Motion     motion.Motion
+	FreeMotion motion.Motion
+	Seed       uint64
+	Fit        string
+	// Text says whether the Set's text may show over this scene, and in
+	// what color.
+	Text      bool
+	TextColor color.RGBA
+	// CrossfadeBeats is how long this scene takes to fade in.
+	CrossfadeBeats float64
+	// Bars is how long it plays at least; it ends on the next phrase
+	// boundary after.
+	Bars int
+}
+
+// file is the YAML as written. Pointers tell "left out" from zero.
+type file struct {
+	Config         string      `yaml:"config"`
+	BPMRange       []float64   `yaml:"bpm_range"`
+	PhraseBars     *int        `yaml:"phrase_bars"`
+	CrossfadeBeats *float64    `yaml:"crossfade_beats"`
+	FreeBPM        *float64    `yaml:"free_bpm"`
+	Wander         *float64    `yaml:"wander"`
+	OffsetMS       float64     `yaml:"offset_ms"`
+	Background     string      `yaml:"background"`
+	End            string      `yaml:"end"`
+	Text           *textFile   `yaml:"text"`
+	Scenes         []sceneFile `yaml:"scenes"`
+}
+
+type textFile struct {
+	Words     string `yaml:"words"`
+	EveryBars *int   `yaml:"every_bars"`
+	Bars      *int   `yaml:"bars"`
+	Color     string `yaml:"color"`
+}
+
+type sceneFile struct {
+	Name           string   `yaml:"name"`
+	Layout         string   `yaml:"layout"`
+	Images         []string `yaml:"images"`
+	HoldBeats      *float64 `yaml:"hold_beats"`
+	Spread         *float64 `yaml:"spread"`
+	Grade          string   `yaml:"grade"`
+	Motion         string   `yaml:"motion"`
+	FreeMotion     string   `yaml:"free_motion"`
+	Seed           *uint64  `yaml:"seed"`
+	Fit            string   `yaml:"fit"`
+	Text           *bool    `yaml:"text"`
+	TextColor      string   `yaml:"text_color"`
+	CrossfadeBeats *float64 `yaml:"crossfade_beats"`
+	Bars           int      `yaml:"bars"`
+}
+
+// Defaults for what a Set file leaves out.
+const (
+	DefaultPhraseBars     = 16
+	DefaultCrossfadeBeats = 8
+	DefaultHoldBeats      = 4
+	DefaultTextEvery      = 64
+	DefaultTextBars       = 4
+	DefaultTextColor      = "art.primary"
+)
+
+// DefaultBPMRange is the tempo range when a Set gives none.
+var DefaultBPMRange = beat.Config{MinBPM: 125, MaxBPM: 145}
+
+// Load reads, checks and resolves the Set file at path. Every problem is
+// reported at once, each naming its scene.
+func Load(path string) (*Set, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var f file
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&f); err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	s, errs := resolve(f, abs)
+	if len(errs) > 0 {
+		return nil, fmt.Errorf("%s:\n  - %s", path, strings.Join(errs, "\n  - "))
+	}
+	return s, nil
+}
+
+func resolve(f file, path string) (*Set, []string) {
+	var errs []string
+	fail := func(format string, args ...any) { errs = append(errs, fmt.Sprintf(format, args...)) }
+	dir := filepath.Dir(path)
+	rel := func(p string) string {
+		if filepath.IsAbs(p) {
+			return p
+		}
+		return filepath.Join(dir, p)
+	}
+
+	s := &Set{
+		Path:       path,
+		Beat:       DefaultBPMRange,
+		Clock:      clock.DefaultConfig(),
+		PhraseBars: or(f.PhraseBars, DefaultPhraseBars),
+		End:        f.End,
+		Background: color.RGBA{A: 255},
+	}
+
+	cfg := &config.Config{}
+	if f.Config != "" {
+		c, err := config.Load(rel(f.Config))
+		if err != nil {
+			fail("config: %v", err)
+		} else {
+			cfg = c
+		}
+	}
+
+	switch len(f.BPMRange) {
+	case 0:
+	case 2:
+		s.Beat = beat.Config{MinBPM: f.BPMRange[0], MaxBPM: f.BPMRange[1]}
+		if err := s.Beat.Validate(); err != nil {
+			fail("bpm_range: %v", err)
+		}
+	default:
+		fail("bpm_range must be two tempos, low and high, like [125, 145]")
+	}
+	if s.PhraseBars < 1 {
+		fail("phrase_bars must be at least 1, got %d", s.PhraseBars)
+	}
+	crossfade := or(f.CrossfadeBeats, DefaultCrossfadeBeats)
+	s.Clock.FreeBPM = or(f.FreeBPM, s.Clock.FreeBPM)
+	s.Clock.Wander = or(f.Wander, s.Clock.Wander*100) / 100
+	s.Clock.Offset = f.OffsetMS / 1000
+	if err := s.Clock.Validate(); err != nil {
+		for _, e := range strings.Split(err.Error(), "\n") {
+			fail("%s", e)
+		}
+	}
+	switch s.End {
+	case "":
+		s.End = Loop
+	case Loop, Shuffle, Hold:
+	default:
+		fail("end must be loop, shuffle or hold, got %q", s.End)
+	}
+	if f.Background != "" {
+		c, err := Color(f.Background)
+		if err != nil {
+			fail("background: %v", err)
+		}
+		s.Background = c
+	}
+
+	if f.Text != nil {
+		t := &Text{
+			Words:     strings.TrimSpace(f.Text.Words),
+			EveryBars: or(f.Text.EveryBars, DefaultTextEvery),
+			Bars:      or(f.Text.Bars, DefaultTextBars),
+		}
+		if t.Words == "" {
+			fail("text: words are required (leave text out for none)")
+		}
+		if t.EveryBars < 1 || t.Bars < 1 || t.Bars >= t.EveryBars {
+			fail("text: bars (%d) must be at least 1 and fewer than every_bars (%d)", t.Bars, t.EveryBars)
+		}
+		c, err := Color(orString(f.Text.Color, DefaultTextColor))
+		if err != nil {
+			fail("text color: %v", err)
+		}
+		t.Color = c
+		s.Text = t
+	}
+
+	if len(f.Scenes) == 0 {
+		fail("a Set needs at least one scene")
+	}
+	names := map[string]bool{}
+	for i, sf := range f.Scenes {
+		label := fmt.Sprintf("scene %d", i+1)
+		if sf.Name != "" {
+			label = fmt.Sprintf("scene %q", sf.Name)
+			if names[sf.Name] {
+				fail("%s: the name is used twice", label)
+			}
+			names[sf.Name] = true
+		}
+		sceneFail := func(format string, args ...any) { fail(label+": "+format, args...) }
+		sc := Scene{
+			Name:           orString(sf.Name, label),
+			Layout:         orString(sf.Layout, Single),
+			HoldBeats:      or(sf.HoldBeats, DefaultHoldBeats),
+			Spread:         or(sf.Spread, 1),
+			Seed:           or(sf.Seed, uint64(i+1)),
+			Fit:            orString(sf.Fit, Cover),
+			Text:           or(sf.Text, true),
+			CrossfadeBeats: or(sf.CrossfadeBeats, crossfade),
+			Bars:           sf.Bars,
+		}
+		if sc.Layout != Single && sc.Layout != Layers {
+			sceneFail("layout must be single or layers (grid and train come later), got %q", sc.Layout)
+		}
+		if sc.Fit != Cover && sc.Fit != Contain {
+			sceneFail("fit must be cover or contain, got %q", sc.Fit)
+		}
+		if sc.Bars < 1 {
+			sceneFail("bars is required: how many bars it plays, at least 1")
+		}
+		if sc.HoldBeats <= 0 {
+			sceneFail("hold_beats must be more than 0, got %g", sc.HoldBeats)
+		}
+		if sc.Spread < 0 || sc.Spread > 1 {
+			sceneFail("spread must be between 0 and 1, got %g", sc.Spread)
+		}
+		if sc.CrossfadeBeats < 0 {
+			sceneFail("crossfade_beats must be 0 (a cut) or more, got %g", sc.CrossfadeBeats)
+		}
+
+		if len(sf.Images) == 0 {
+			sceneFail("images are required")
+		}
+		for _, pattern := range sf.Images {
+			matches, err := filepath.Glob(rel(pattern))
+			if err != nil {
+				sceneFail("images: %q: %v", pattern, err)
+				continue
+			}
+			if len(matches) == 0 {
+				sceneFail("images: nothing matches %q", pattern)
+			}
+			slices.Sort(matches)
+			sc.Images = append(sc.Images, matches...)
+		}
+
+		var err error
+		if sc.Grade, err = findGrade(cfg, orString(sf.Grade, grade.Default)); err != nil {
+			sceneFail("%v", err)
+		}
+		if sc.Motion, err = findMotion(cfg, orString(sf.Motion, motion.Default)); err != nil {
+			sceneFail("%v", err)
+		}
+		sc.FreeMotion = sc.Motion
+		sc.FreeMotion.Pulse = 0
+		if sf.FreeMotion != "" {
+			if sc.FreeMotion, err = findMotion(cfg, sf.FreeMotion); err != nil {
+				sceneFail("free_motion: %v", err)
+			}
+		}
+
+		sc.TextColor = color.RGBA{}
+		if s.Text != nil {
+			sc.TextColor = s.Text.Color
+		}
+		if sf.TextColor != "" {
+			if sc.TextColor, err = Color(sf.TextColor); err != nil {
+				sceneFail("text_color: %v", err)
+			}
+		}
+		s.Scenes = append(s.Scenes, sc)
+	}
+	return s, errs
+}
+
+func or[T any](p *T, fallback T) T {
+	if p == nil {
+		return fallback
+	}
+	return *p
+}
+
+func orString(s, fallback string) string {
+	if s == "" {
+		return fallback
+	}
+	return s
+}
+
+func findGrade(cfg *config.Config, name string) (grade.Grade, error) {
+	if g, ok := cfg.GetGrade(name); ok {
+		return g, nil
+	}
+	if g, ok := grade.Get(name); ok {
+		return g, nil
+	}
+	return grade.Grade{}, fmt.Errorf("unknown grade %q (built-ins: %s)", name, strings.Join(grade.Names(), ", "))
+}
+
+func findMotion(cfg *config.Config, name string) (motion.Motion, error) {
+	if m, ok := cfg.GetMotion(name); ok {
+		return m, nil
+	}
+	if m, ok := motion.Get(name); ok {
+		return m, nil
+	}
+	return motion.Motion{}, fmt.Errorf("unknown motion %q (built-ins: %s)", name, strings.Join(motion.Names(), ", "))
+}
+
+// Color is an nltl-values color token (art.primary, brand.secondary...),
+// or failing that a hex color like #141414.
+func Color(s string) (color.RGBA, error) {
+	hex := s
+	if !strings.HasPrefix(s, "#") {
+		v, err := values.Color(s)
+		if err != nil {
+			return color.RGBA{}, fmt.Errorf("%q is not an nltl-values color (like art.primary) or a hex color", s)
+		}
+		hex = v
+	}
+	return parseHex(hex)
+}
+
+func parseHex(hex string) (color.RGBA, error) {
+	b, err := hexpkg.DecodeString(strings.TrimPrefix(hex, "#"))
+	if err != nil || (len(b) != 3 && len(b) != 4) {
+		return color.RGBA{}, fmt.Errorf("%q is not a hex color like #141414", hex)
+	}
+	c := color.NRGBA{R: b[0], G: b[1], B: b[2], A: 255}
+	if len(b) == 4 {
+		c.A = b[3]
+	}
+	// color.RGBA is premultiplied by alpha.
+	return color.RGBAModel.Convert(c).(color.RGBA), nil
+}

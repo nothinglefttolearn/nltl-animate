@@ -4,43 +4,60 @@ package screen
 
 import (
 	"errors"
-	"image"
+	"image/color"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 
-	"github.com/nothinglefttolearn/nltl-animate/internal/frames"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/assets"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/compose"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/scene"
 )
 
-// ErrQuit is returned by Run when the window was closed or Q or Escape
-// pressed.
+// ErrQuit is returned by ebiten.RunGame when the window was closed or Q or
+// Escape pressed.
 var ErrQuit = errors.New("quit")
 
-// NextFrame gives the frame to draw on a w x h output, or ebiten.Termination
-// to stop (the rehearsal's audio ended).
-type NextFrame func(w, h int) (scene.Frame, error)
+// Prepare makes the assets for a w x h output. It is slow (every image is
+// decoded and fitted), so it runs off the main thread while the screen
+// stays black.
+type Prepare func(w, h int) (*assets.Assets, error)
 
-// Game draws one image as a scene says, through the look's shaders.
+// NextFrame gives the frame to draw on a w x h output once the assets are
+// ready, or ebiten.Termination to stop (the rehearsal's audio ended).
+type NextFrame func(w, h int) (compose.Draw, error)
+
+// Game draws a Set's frames (compose.Draw) as compose.Render does, with the
+// look's shaders.
 type Game struct {
-	src  image.Image
-	next NextFrame
+	prepare Prepare
+	next    NextFrame
 
 	blur, grade *ebiten.Shader
 
-	w, h   int // the output, in device pixels
-	fitted *ebiten.Image
-	layer  *ebiten.Image // the image placed, then blurred
-	tmp    *ebiten.Image // between the blur passes
+	w, h    int // the output, in device pixels
+	loading chan loaded
+	ready   bool
+	aw, ah  int // the size the assets were made for
+	images  [][]*ebiten.Image
+	text    map[color.RGBA]*ebiten.Image
 
-	frame  scene.Frame
-	count  int
-	haveIt bool
+	layer *ebiten.Image // a scene: background, images, blur, text
+	tmp   *ebiten.Image // between the blur passes
+	out   *ebiten.Image // a graded scene, before mixing over the one below
+
+	draw  compose.Draw
+	have  bool
+	count int
 }
 
-// NewGame compiles the shaders. src is the scene's image, fitted to the
-// output when the output's size is known.
-func NewGame(src image.Image, next NextFrame) (*Game, error) {
+type loaded struct {
+	a   *assets.Assets
+	err error
+}
+
+// NewGame compiles the shaders.
+func NewGame(prepare Prepare, next NextFrame) (*Game, error) {
 	blur, err := ebiten.NewShader(BlurSource)
 	if err != nil {
 		return nil, err
@@ -49,7 +66,7 @@ func NewGame(src image.Image, next NextFrame) (*Game, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Game{src: src, next: next, blur: blur, grade: grade}, nil
+	return &Game{prepare: prepare, next: next, blur: blur, grade: grade}, nil
 }
 
 func (g *Game) Update() error {
@@ -60,12 +77,49 @@ func (g *Game) Update() error {
 	if g.w == 0 {
 		return nil // no size yet
 	}
-	f, err := g.next(g.w, g.h)
+	if !g.ready {
+		return g.load()
+	}
+	d, err := g.next(g.w, g.h)
 	if err != nil {
 		return err
 	}
-	g.frame, g.haveIt = f, true
+	g.draw, g.have = d, true
 	g.count++
+	return nil
+}
+
+// load starts preparing the assets, and once they're ready puts them on the
+// GPU (which has to happen on this thread).
+func (g *Game) load() error {
+	if g.loading == nil {
+		g.loading = make(chan loaded, 1)
+		w, h := g.w, g.h
+		go func() {
+			a, err := g.prepare(w, h)
+			g.loading <- loaded{a, err}
+		}()
+		return nil
+	}
+	select {
+	case l := <-g.loading:
+		if l.err != nil {
+			return l.err
+		}
+		g.aw, g.ah = l.a.W, l.a.H
+		g.images = make([][]*ebiten.Image, len(l.a.Images))
+		for si, imgs := range l.a.Images {
+			for _, img := range imgs {
+				g.images[si] = append(g.images[si], ebiten.NewImageFromImage(img))
+			}
+		}
+		g.text = map[color.RGBA]*ebiten.Image{}
+		for c, img := range l.a.Text {
+			g.text[c] = ebiten.NewImageFromImage(img)
+		}
+		g.ready = true
+	default:
+	}
 	return nil
 }
 
@@ -86,29 +140,52 @@ func (g *Game) Draw(screen *ebiten.Image) {
 	b := screen.Bounds()
 	if w, h := b.Dx(), b.Dy(); w != g.w || h != g.h {
 		g.resize(w, h)
-		return // the next Update makes a frame for this size
 	}
-	if !g.haveIt {
+	if !g.have {
+		screen.Fill(color.Black) // still loading
 		return
 	}
-
-	// The image, where the scene puts it.
-	g.layer.Clear()
-	op := &ebiten.DrawImageOptions{Filter: ebiten.FilterLinear}
-	q := g.frame.Image
-	op.GeoM.Scale(q.Width/float64(g.w), q.Height/float64(g.h))
-	op.GeoM.Translate(q.Left, q.Top)
-	g.layer.DrawImage(g.fitted, op)
-
-	// The blur, across then down.
-	l := g.frame.Look
-	if Blurs(l) {
-		g.pass(g.tmp, g.blur, g.layer, BlurUniforms(l, true))
-		g.pass(g.layer, g.blur, g.tmp, BlurUniforms(l, false))
+	for i, sc := range g.draw.Scenes {
+		g.drawScene(g.draw.Background, sc)
+		if i == 0 {
+			g.pass(screen, g.grade, g.layer, GradeUniforms(sc.Frame.Look, g.w, g.h, g.count))
+			continue
+		}
+		g.pass(g.out, g.grade, g.layer, GradeUniforms(sc.Frame.Look, g.w, g.h, g.count))
+		op := &ebiten.DrawImageOptions{}
+		op.ColorScale.ScaleAlpha(float32(sc.Mix))
+		screen.DrawImage(g.out, op)
 	}
+}
 
-	// The rest of the grade, onto the screen.
-	g.pass(screen, g.grade, g.layer, GradeUniforms(l, g.w, g.h, g.count))
+// drawScene draws a scene into g.layer, up to the grade: the background,
+// its images, the blur, and the text.
+func (g *Game) drawScene(bg color.RGBA, sc compose.Scene) {
+	g.layer.Fill(bg)
+	for _, l := range sc.Frame.Layers {
+		op := g.placed(l.Quad)
+		c := float32(l.Gain * l.Alpha)
+		op.ColorScale.Scale(c, c, c, float32(l.Alpha))
+		g.layer.DrawImage(g.images[sc.Index][l.Image], op)
+	}
+	look := sc.Frame.Look
+	if Blurs(look) {
+		g.pass(g.tmp, g.blur, g.layer, BlurUniforms(look, true))
+		g.pass(g.layer, g.blur, g.tmp, BlurUniforms(look, false))
+	}
+	if t := g.text[sc.TextColor]; sc.TextAlpha > 0 && t != nil {
+		op := g.placed(sc.Frame.Text)
+		op.ColorScale.ScaleAlpha(float32(sc.TextAlpha))
+		g.layer.DrawImage(t, op)
+	}
+}
+
+// placed draws an asset (made for aw x ah) at q on the output.
+func (g *Game) placed(q scene.Quad) *ebiten.DrawImageOptions {
+	op := &ebiten.DrawImageOptions{Filter: ebiten.FilterLinear}
+	op.GeoM.Scale(q.Width/float64(g.aw), q.Height/float64(g.ah))
+	op.GeoM.Translate(q.Left, q.Top)
+	return op
 }
 
 func (g *Game) pass(dst *ebiten.Image, s *ebiten.Shader, src *ebiten.Image, uniforms map[string]any) {
@@ -118,14 +195,14 @@ func (g *Game) pass(dst *ebiten.Image, s *ebiten.Shader, src *ebiten.Image, unif
 }
 
 func (g *Game) resize(w, h int) {
-	for _, img := range []*ebiten.Image{g.fitted, g.layer, g.tmp} {
+	for _, img := range []*ebiten.Image{g.layer, g.tmp, g.out} {
 		if img != nil {
 			img.Deallocate()
 		}
 	}
 	g.w, g.h = w, h
-	g.fitted = ebiten.NewImageFromImage(frames.Cover(g.src, w, h))
 	g.layer = ebiten.NewImage(w, h)
 	g.tmp = ebiten.NewImage(w, h)
-	g.haveIt = false
+	g.out = ebiten.NewImage(w, h)
+	g.have = false
 }

@@ -1,0 +1,140 @@
+package compose
+
+import (
+	"image"
+	"image/color"
+	"testing"
+
+	"github.com/nothinglefttolearn/nltl-animate/internal/grade"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/assets"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/clock"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/director"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/scene"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/set"
+	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
+)
+
+// flat is a 64 x 36 image of one color, the tests' output size.
+func flat(c color.RGBA) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, 64, 36))
+	for i := 0; i < len(img.Pix); i += 4 {
+		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = c.R, c.G, c.B, c.A
+	}
+	return img
+}
+
+// plain is a frame with the scene's first image at q, and a neutral look.
+func plain(q scene.Quad, gain, alpha float64) scene.Frame {
+	f := scene.Frame{Layers: []scene.Layer{{Image: 0, Quad: q, Alpha: alpha, Gain: gain}}}
+	f.Look.Contrast, f.Look.Saturation = 1, 1
+	return f
+}
+
+var whole = scene.Quad{Width: 64, Height: 36}
+
+// near reports whether c is within 3 levels of r, g, b.
+func near(c color.RGBA, r, g, b uint8) bool {
+	d := func(x, y uint8) bool { return int(x)-int(y) <= 3 && int(y)-int(x) <= 3 }
+	return d(c.R, r) && d(c.G, g) && d(c.B, b)
+}
+
+func TestRenderLayersAndCrossfade(t *testing.T) {
+	a := &assets.Assets{W: 64, H: 36, Images: [][]*image.RGBA{
+		{flat(color.RGBA{200, 0, 0, 255})},
+		{flat(color.RGBA{0, 0, 200, 255})},
+	}}
+	bg := color.RGBA{0, 60, 0, 255}
+	// One scene, its image filling the frame.
+	out := Render(Draw{Background: bg, Scenes: []Scene{{Index: 0, Frame: plain(whole, 1, 1), Mix: 1}}}, a, nil)
+	if c := out.RGBAAt(30, 18); !near(c, 200, 0, 0) {
+		t.Errorf("red scene: %v", c)
+	}
+	// Half the size, centered: the background around it.
+	half := scene.Quad{Left: 16, Top: 9, Width: 32, Height: 18}
+	out = Render(Draw{Background: bg, Scenes: []Scene{{Index: 0, Frame: plain(half, 1, 1), Mix: 1}}}, a, nil)
+	if c := out.RGBAAt(2, 2); !near(c, 0, 60, 0) {
+		t.Errorf("background: %v", c)
+	}
+	// A shade darkens; half opacity shows the background through.
+	out = Render(Draw{Background: bg, Scenes: []Scene{{Index: 0, Frame: plain(whole, 0.5, 1), Mix: 1}}}, a, nil)
+	if c := out.RGBAAt(30, 18); !near(c, 100, 0, 0) {
+		t.Errorf("shade 0.5: %v", c)
+	}
+	out = Render(Draw{Background: bg, Scenes: []Scene{{Index: 0, Frame: plain(whole, 1, 0.5), Mix: 1}}}, a, nil)
+	if c := out.RGBAAt(30, 18); !near(c, 100, 30, 0) {
+		t.Errorf("alpha 0.5 over the background: %v", c)
+	}
+	// Two scenes, the top one half faded in.
+	out = Render(Draw{Background: bg, Scenes: []Scene{
+		{Index: 0, Frame: plain(whole, 1, 1), Mix: 1},
+		{Index: 1, Frame: plain(whole, 1, 1), Mix: 0.5},
+	}}, a, nil)
+	if c := out.RGBAAt(30, 18); !near(c, 100, 0, 100) {
+		t.Errorf("half way through a crossfade: %v", c)
+	}
+}
+
+func TestRenderText(t *testing.T) {
+	white := color.RGBA{255, 255, 255, 255}
+	label := image.NewRGBA(image.Rect(0, 0, 64, 36))
+	label.SetRGBA(32, 18, white)
+	a := &assets.Assets{W: 64, H: 36, Images: [][]*image.RGBA{{flat(color.RGBA{0, 0, 0, 255})}},
+		Text: map[color.RGBA]*image.RGBA{white: label}}
+	f := plain(whole, 1, 1)
+	f.Text = whole
+	// The text is drawn after the blur: sharp under a soft grade.
+	f.Look.BlurNu, f.Look.BlurRadius = 0.7, 18
+	out := Render(Draw{Scenes: []Scene{{Index: 0, Frame: f, Mix: 1, TextAlpha: 1, TextColor: white}}}, a, nil)
+	if c := out.RGBAAt(32, 18); c.R < 240 {
+		t.Errorf("text pixel %v: the blur reached it", c)
+	}
+	if c := out.RGBAAt(33, 18); c.R > 10 {
+		t.Errorf("next to the text %v: should be untouched", c)
+	}
+	out = Render(Draw{Scenes: []Scene{{Index: 0, Frame: f, Mix: 1, TextAlpha: 0, TextColor: white}}}, a, nil)
+	if c := out.RGBAAt(32, 18); c.R > 10 {
+		t.Errorf("text with alpha 0: %v", c)
+	}
+}
+
+func TestPlayersFollowTheDirector(t *testing.T) {
+	m, _ := motion.Get("steady")
+	g, _ := grade.Get("muted")
+	sc := func(name string) set.Scene {
+		return set.Scene{Name: name, Layout: set.Single, Images: []string{"x"}, Motion: m, FreeMotion: m, Grade: g, HoldBeats: 4, Seed: 1, Bars: 3, CrossfadeBeats: 2, Text: true}
+	}
+	s := &set.Set{PhraseBars: 1, End: set.Loop, Scenes: []set.Scene{sc("a"), sc("b")},
+		Text: &set.Text{Words: "X", EveryBars: 2, Bars: 1}}
+	d := director.New(s)
+	p := NewPlayers(s)
+	sawFade, sawText := false, false
+	// Scenes change every 3 bars, fading over 2 beats; the text comes round
+	// every 2 bars, so some turns fall between changes.
+	for beat := 0.0; beat < 40; beat += 1.0 / 30 {
+		st := clock.State{Beat: beat, Bar: beat / 4, Mode: clock.Locked}
+		now := d.At(st)
+		dr := p.Draw(now, st, 64, 36)
+		switch {
+		case now.Previous >= 0:
+			sawFade = true
+			if len(dr.Scenes) != 2 || dr.Scenes[0].Index != now.Previous || dr.Scenes[1].Mix != now.Mix || dr.Scenes[0].Mix != 1 {
+				t.Fatalf("crossfade draw %+v for %+v", dr.Scenes, now)
+			}
+		default:
+			if len(dr.Scenes) != 1 || dr.Scenes[0].Index != now.Scene {
+				t.Fatalf("draw %+v for %+v", dr.Scenes, now)
+			}
+		}
+		for _, ds := range dr.Scenes {
+			if ds.TextAlpha > 0 {
+				sawText = true
+			}
+		}
+		if len(p.players) > 2 {
+			t.Fatalf("%d players kept", len(p.players))
+		}
+	}
+	if !sawFade || !sawText {
+		t.Errorf("crossfade seen %v, text seen %v", sawFade, sawText)
+	}
+}
