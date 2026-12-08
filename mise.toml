@@ -7,10 +7,13 @@ golangci-lint = "2.15.0"
 CGO_ENABLED = "0"
 
 [tasks.build]
-description = "Build the nltl-animate binary"
-run = "go build -trimpath -o nltl-animate ./cmd/nltl-animate/"
+description = "Build the nltl-animate and nltl-live binaries"
+run = [
+  "go build -trimpath -o nltl-animate ./cmd/nltl-animate/",
+  "go build -trimpath -o nltl-live ./cmd/nltl-live/",
+]
 sources = ["go.mod", "go.sum", "**/*.go"]
-outputs = ["nltl-animate"]
+outputs = ["nltl-animate", "nltl-live"]
 
 [tasks.fmt]
 description = "Format code (gofmt + goimports via golangci-lint)"

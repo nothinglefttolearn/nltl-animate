@@ -100,6 +100,63 @@ func DecodeMono(path string, rate int, maxSeconds float64) ([]float32, error) {
 	return samples, nil
 }
 
+// StreamMono decodes path as DecodeMono does, but hands the samples to fn
+// in blocks as ffmpeg produces them, so a recording of any length never has
+// to fit in memory. It stops ffmpeg and returns fn's first error.
+func StreamMono(path string, rate int, fn func(samples []float32) error) error {
+	cmd := exec.Command("ffmpeg",
+		"-hide_banner", "-loglevel", "error",
+		"-i", path,
+		"-vn", "-ac", "1", "-ar", strconv.Itoa(rate),
+		"-f", "f32le", "pipe:1",
+	)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	// After a kill, don't wait long for anything ffmpeg started to let go of
+	// stderr.
+	cmd.WaitDelay = 2 * time.Second
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return commandError("ffmpeg", err, nil)
+	}
+
+	buf := make([]byte, 32*1024)
+	samples := make([]float32, 0, len(buf)/4)
+	have := 0 // bytes in buf, possibly ending in part of a sample
+	for {
+		n, readErr := out.Read(buf[have:])
+		have += n
+		whole := have / 4 * 4
+		if whole > 0 {
+			samples = samples[:0]
+			for i := 0; i < whole; i += 4 {
+				samples = append(samples, math.Float32frombits(binary.LittleEndian.Uint32(buf[i:])))
+			}
+			if err := fn(samples); err != nil {
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+				return err
+			}
+			have = copy(buf, buf[whole:have])
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			return readErr
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		return commandError("ffmpeg", err, stderr.Bytes())
+	}
+	return nil
+}
+
 func Render(opts Options) error {
 	duration := opts.Duration
 	if opts.Preview && duration > video.PreviewSeconds {

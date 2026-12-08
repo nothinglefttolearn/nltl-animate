@@ -64,23 +64,35 @@ func Detect(samples []float32) (int, error) {
 	return bpm, nil
 }
 
-// minBeatContrast is how much stronger onsets must be on the best beat grid
-// than on a grid at a random phase. Steady beats score 5–10, noise and
-// drones about 1.2.
-const minBeatContrast = 2
+// MinBeatContrast is how much stronger onsets must be on the best beat grid
+// than on a grid at a random phase for a clear beat (see BeatContrast).
+// Steady beats score 5–10, noise and drones about 1.2.
+const MinBeatContrast = 2
 
 // ClearBeat reports whether onsets in the envelope line up on the bpm grid
 // clearly better than on the same grid at an arbitrary phase.
 func ClearBeat(env []float64, bpm float64) bool {
+	return BeatContrast(env, bpm) >= MinBeatContrast
+}
+
+// BeatContrast is how much more onset strength the bpm grid collects at its
+// best phase than on average over all its phases: about 1 when onsets
+// ignore the grid, 5–10 for a steady beat on it. It is 0 for an envelope
+// with no onsets on any phase.
+func BeatContrast(env []float64, bpm float64) float64 {
 	period := 60 / bpm * EnvelopeRate
-	best := BestPhaseScore(env, bpm)
-	var sum float64
+	var best, sum float64
 	n := 0
 	for p := 0.0; p < period; p += 0.5 {
-		sum += PhaseScore(env, period, p)
+		s := PhaseScore(env, period, p)
+		best = max(best, s)
+		sum += s
 		n++
 	}
-	return best >= minBeatContrast*sum/float64(n)
+	if sum <= 0 {
+		return 0
+	}
+	return best / (sum / float64(n))
 }
 
 // bands splits the spectrum for the onset envelope: kick, body, and
@@ -94,6 +106,14 @@ var bands = [...]struct {
 	{1, 7, 2},    // ~20–160 Hz
 	{8, 93, 1},   // ~160 Hz–2 kHz
 	{94, 256, 1}, // ~2–5.5 kHz
+}
+
+// StepTime is when the audio that envelope step i (counting from 0 at the
+// start of the audio) responds to happens, in seconds: the middle of its
+// FFT frame, where an onset gives that step its strongest flux. i may be
+// fractional, for a time between steps.
+func StepTime(i float64) float64 {
+	return (i*hop + frameSize/2) / SampleRate
 }
 
 // BandFlux is the onset strength of one envelope step in each of the
@@ -194,6 +214,19 @@ func Envelope(flux []BandFlux) []float64 {
 		return nil
 	}
 	return env
+}
+
+// KickEnvelope is the onset envelope of the lowest band alone (about
+// 20–160 Hz, where the kick drum is), evened out as Envelope does. Off-beat
+// hats and other sharp high sounds can outweigh the kick in the full
+// envelope; this tells the beat from the off-beat. It returns nil when the
+// band has no onsets.
+func KickEnvelope(flux []BandFlux) []float64 {
+	low := make([]float64, len(flux))
+	for i, f := range flux {
+		low[i] = f[0]
+	}
+	return detrend(low)
 }
 
 // detrend subtracts a ~0.4 s moving average and rectifies, keeping the
@@ -304,12 +337,34 @@ func fft(x []complex128) {
 // BestPhaseScore is the most onset strength the beat grid at bpm collects
 // over all phases.
 func BestPhaseScore(env []float64, bpm float64) float64 {
+	_, score := BestPhase(env, bpm)
+	return score
+}
+
+// BestPhase is the phase at which the beat grid at bpm collects the most
+// onset strength, and that strength. The phase is in envelope values (see
+// EnvelopeRate) from the start of env, at least 0 and less than one beat,
+// in steps of half a value.
+//
+// PhaseScore's timing tolerance makes neighboring phases tie, so the best
+// is a short run of equal scores; BestPhase returns its middle. (The first
+// of the run would place beats about one envelope step early.)
+func BestPhase(env []float64, bpm float64) (phase, score float64) {
 	period := 60 / bpm * EnvelopeRate
-	var best float64
+	var first, last float64 // the run of phases with the best score
+	inRun := false
 	for p := 0.0; p < period; p += 0.5 {
-		best = max(best, PhaseScore(env, period, p))
+		s := PhaseScore(env, period, p)
+		switch {
+		case s > score:
+			score, first, last, inRun = s, p, p, true
+		case s == score && inRun:
+			last = p
+		default:
+			inRun = false
+		}
 	}
-	return best
+	return (first + last) / 2, score
 }
 
 // PhaseScore is the mean of the envelope's local maxima on the grid phase,

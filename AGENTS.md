@@ -3,7 +3,7 @@
 Guidance for agents and contributors working in this repository.
 
 - [CONTEXT.md](CONTEXT.md) is the glossary: layout, grade, motion and their parts. Use its terms.
-- [docs/live.md](docs/live.md) is the design and plan for `nltl-live`, a proposed second tool in this repo that plays scenes live from audio input. Not built yet.
+- [docs/live.md](docs/live.md) is the design and plan for `nltl-live`, a second tool in this repo that plays scenes live from audio input. Being built in milestones; so far only `nltl-live track` (M1).
 - [docs/adr/](docs/adr/) records decisions that would otherwise look surprising (e.g. [why presets were split into grade and motion](docs/adr/0001-split-presets-into-grade-and-motion.md)).
 
 ## Writing
@@ -19,13 +19,14 @@ Guidance for agents and contributors working in this repository.
 Tooling (Go, golangci-lint, govulncheck) is pinned in `mise.toml`; run `mise install` first.
 
 ```bash
-mise run build        # build ./nltl-animate
+mise run build        # build ./nltl-animate and ./nltl-live
 mise run test         # go test -race with coverage (race detector needs a C compiler)
 mise run lint         # golangci-lint (config in .golangci.yml; includes go vet)
 mise run fmt          # gofmt + goimports
 mise run ci           # everything CI runs: fmt:check, tidy:check, mod:verify, lint, test, vuln, build
 mise run docs:examples  # re-render the GIFs in the README and docs/guide.md
 ./nltl-animate --grade muted --motion steady --bpm 138 --preview demo.wav cover.jpg
+./nltl-live track --bpm-range 125-145 mix.wav   # how the beat tracker and clock follow a recording
 ```
 
 CI (`.github/workflows/ci.yml`) runs the tasks of `mise run ci` as separate steps (keep the two lists in sync), plus `test:integration` and a cross-compile matrix.
@@ -53,3 +54,7 @@ Zero-args invocation drops into `internal/interactive` (a `huh`-based TUI form) 
 Output is always square, `video.Size` (1080) on each side; resizing for particular players is deliberately out of scope. Output file names keep `cycle` for single with several images (`nltl_animate_cycle_…`).
 
 `mise run test:integration` renders a short clip of each layout with the real ffmpeg (CI does this too); unit tests use fake `ffmpeg`/`ffprobe` shell scripts on PATH.
+
+### nltl-live
+
+`cmd/nltl-live` is the live tool, being built in milestones ([docs/live.md](docs/live.md)). So far: `internal/live/beat` follows the tempo of audio as it arrives (streaming `internal/tempo`: a `Snapshot` every 0.5 s of audio with the tempo, where the latest beat fell and whether it's confident; the Set's tempo range folds half and double time). `internal/live/clock` turns snapshots into one smooth beat position (`Advance`), locked to the tracker, coasting through short breaks, or free (drifting around `FreeBPM`) without a beat, never jumping (see [ADR 0004](docs/adr/0004-one-clock-locked-and-free.md)). Both work on one timeline, seconds since the audio started, so tests and `nltl-live track` (which streams a file through both via `ffmpeg.StreamMono`, advancing the clock 60 times a second of audio) are deterministic. The tracker's tests use synthetic mixes; the clock's use scripted snapshots.

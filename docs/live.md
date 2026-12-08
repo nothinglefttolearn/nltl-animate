@@ -189,14 +189,19 @@ Actions from the keyboard (terminal or window), and later MIDI, go into one chan
 
 `internal/live/beat`: a streaming Go port of `internal/tempo`.
 
-1. **Input.** Capture at the device rate (44.1 or 48 kHz), sum to mono, low-pass and decimate to `tempo.SampleRate` (11025 Hz).
+1. **Input.** Mono at `tempo.SampleRate` (11025 Hz). Live input (M5) captures at the device rate (44.1 or 48 kHz), sums to mono, low-passes and decimates to it. `nltl-live track` has ffmpeg do the same to a file (`ffmpeg.StreamMono`).
 2. **Onset envelope.** The same spectral flux as today (512-sample FFT, 128-sample hop, ~86 Hz envelope), streamed by `tempo.OnsetDetector`. Keep the last ~12 s of band flux, and compute `tempo.Envelope` over it for each estimate.
-3. **Tempo, every 0.5 s.** Autocorrelation over the window, as in `coarseTempo`, but every candidate is folded into `bpm_range` before scoring (×2 or ÷2 until it fits). With 125–145, every tempo has exactly one image in range, so half/double-time errors mostly go away. Refine to 0.1 BPM by grid fit (`fineTempo`'s method, not limited to whole numbers).
-4. **Confidence.** `ClearBeat`'s contrast ratio over the window: on-grid onsets against a random grid phase. Steady beats score 5–10, noise and drones about 1.2, and the threshold today is 2.
-5. **Phase.** The grid offset that best fits the last ~8 s (`bestPhaseScore`), expressed as "the beat nearest now lands at time t".
-6. **Smoothing.** Publish a new tempo only once estimates agree (median of the last 4 within ±1 BPM). Real tempo changes during a mix are slow (pitch faders), so lag is fine, but jitter is not.
+3. **Tempo, every 0.5 s.** Autocorrelation over the window, as in `coarseTempo`, but only tempos inside `bpm_range` are candidates, in 0.1 BPM steps, with no prior around 120. That's what folds half and double time into the range: a 70 BPM track is reported at 140. The range must be less than an octave (top < 2 × bottom), so no tempo has two candidates in it. Then refine within ±0.5 BPM by grid fit (`fineTempo`'s method). The fit tolerates a little timing error, so neighboring tempos tie; take the **middle** of the tied run (the first one reads 0.2–0.3 BPM low).
+4. **Confidence.** `tempo.BeatContrast` over the window: on-grid onsets against a random grid phase. Steady beats score 5–10, noise and drones about 1.2, and the threshold is 2 (`tempo.MinBeatContrast`). The **last 4 s on their own** must also have a clear beat. Without that, a breakdown would only count once most of the beats before it had left the 12 s window, ~8 s late.
+5. **Phase.** Where the beat falls: the time of the latest beat (`BeatAt`). Three rules place it, learned from real tracks:
+   - **Timing.** The grid offset that best fits the last ~8 s of the full envelope (`tempo.BestPhase`, the middle of the run of tied phases).
+   - **The kick decides beat or off-beat.** Off-beat hats and bass can outweigh the kick in the full envelope. Without this, a kick on the beat with an off-beat bass and open hat locked onto the off-beat the whole time. If the grid half a beat later has clearly more onset strength in the kick band alone (`tempo.KickEnvelope`, 20–160 Hz), it's the beat.
+   - **The grid carries on.** A syncopated kick fits the off-beat grid about as well as the beat, so the best fit flipped half a beat whenever the pattern changed (seen on a real track: the clock ran 8% slow for seconds, several times a track). In a DJ set the beat never jumps half a beat while it keeps going, because incoming tracks are beatmatched. So while confident, the grid never jumps half a beat; it is only nudged, within ±0.06 beat, and not at all if the best nearby fit is at the edge of that window, so it can't crawl toward something further away. Any other jump must win 4 s of estimates in a row, in case a track was dropped in out of step. After 2 s without confidence (a breakdown), the grid is placed afresh.
 
-Output: `Snapshot{BPM, BeatTime, Confidence, Energy, At}`. `Energy` (RMS and kick-band level) is measured from day one and shown in the status. Nothing uses it until `react` exists.
+   A grid placed afresh on a fully syncopated kick can land half a beat off and then stays there. That's steady, invisible in a slow breath, and fixed by ear with the `half_beat` action (see [Controls](#controls-and-status)). Beats come out about 8 ms early, since an attack shows in the onsets slightly before the middle of the frame it's timed at. `offset_ms` absorbs it with the other latencies.
+6. **Smoothing.** Adopt a new tempo only once estimates agree (median of the last 4 within ±1 BPM). Only estimates with a clear beat in the whole window *and* the last 4 s count, so a breakdown can't nudge the tempo with the beats still in its window. Real tempo changes during a mix are slow (pitch faders), so lag is fine, but jitter is not. A snapshot is `Confident` when its estimate counts and agrees with the adopted tempo.
+
+Output: `Snapshot{At, BPM, BeatAt, Raw, Contrast, Confident, Level}`. `Level` (RMS of the last half second) is there from day one and shown in the status. Nothing uses it until `react` exists, which may add a kick-band level too. Feeding the tracker the same audio in blocks of any size gives exactly the same snapshots.
 
 **The downbeat isn't known.** Audio alone gives beats, not which beat is bar 1. Bars are counted from the moment the clock locks, and the "beat 1 is now" action corrects them. Since phrase alignment only decides *when* a scene changes and the crossfades are long, being off by a bar or two is tolerable. Detecting phrases from energy changes is a later improvement.
 
@@ -214,12 +219,13 @@ State: `beat` (float, only ever increasing), `rate` (beats per second), and a mo
           └──────────────── not confident for 4 bars ───────────────────┘
 ```
 
-- **Locked:** the rate aims for `BPM/60`, plus a correction that pulls the clock's phase toward the tracker's grid. The error is wrapped to ±½ beat, so it converges over ~4 beats and the correction is capped at ±8%. `offset_ms` shifts the target grid earlier to make up for the audio interface's and the projector's latency.
+- **Locked:** the rate aims for `BPM/60`, plus a correction that pulls the clock's phase toward the tracker's grid. A quarter of the error is made up per beat, with the correction capped at ±8%, so even half a beat off is caught within a few bars. The error is taken the short way round (±½ beat). Near half a beat that would flip between catching up and holding back, swinging the speed by 16% in a frame, so once a direction is chosen the clock keeps it until it's close. The error is measured at the start of each step, where the beat and the time agree (measuring the grid at the new time against the old beat settles one frame ahead). `offset_ms` shifts the target grid earlier to make up for the audio interface's and the projector's latency.
 - **Coasting:** keeps the last rate and makes no phase corrections. A 1–2 bar break doesn't change the feel.
 - **Free:** the target rate is `free_bpm/60 × (1 + wander × n(t))`, where `n` is smooth noise in [-1, 1] changing over ~10–20 s. Breaths stretch and quicken.
-- **Handovers glide.** On any mode change only the target rate moves. The actual rate follows with a 2–4 s smoothing time, so **the beat position never jumps**. Free → locked also eases the phase onto the grid over a few beats, as in locked.
+- **Handovers glide.** On any mode change only the target rate moves. The actual rate follows with a 1 s time constant (about 95% of the way in 3 s), so **the beat position never jumps**. Free → locked also eases the phase onto the grid, as in locked. The only sudden speed change is the phase correction switching on or off, at most 8%.
 - **Free weight** `f` ∈ [0, 1] fades between 0 (locked) and 1 (free) over ~2 s. Scenes use it to blend from `motion` to `free_motion` and to fade the pulse out.
 - **At start:** free, until the tracker has been confident for 2 bars. There is no starting tempo to guess.
+- **Getting in time before locking.** During those 2 bars, free time already moves toward the tracker's tempo and grid (with the same capped correction as locked), so the clock is in time when it locks. Without this, a real track locked 207 ms off at the free tempo and took 6 bars to catch up, running 7% fast. If the beat was a false alarm, free time drifts back, which looks like any other drift.
 
 **Oscillators.** Breath, shake and pulse each integrate their own turn: `turn += Δbeat / period_beats`. Changing a period (a scene change, a blend to `free_motion`, intensity) then only changes how fast the turn advances, never where it is, so nothing jumps. Without this, `sin(2π·beat/breath_beats)` would lurch whenever `breath_beats` changed. The turns go into `motion.PoseFromTurns` and `motion.PulseFromTurn`, as in nltl-animate. Each layer in layers adds its `LayerPhase` to the turns.
 
@@ -270,6 +276,7 @@ Controls are named actions, and keyboard and MIDI mappings both trigger the same
 | `tempo_double` / `tempo_half` | ] / [ | Fix a half or double tempo |
 | `tap` | T | Tap tempo |
 | `beat_one` | 1 | "Beat 1 is now" |
+| `half_beat` | 2 | Move the beat grid half a beat, for a syncopated track where the tracker settled on the off-beat |
 | `text` | N | Show the text now, for its usual `bars` |
 | `intensity_up` / `intensity_down` | = / - | Intensity 0–150% in steps of 10 (100 = as designed) |
 | `quit` | Q twice within 2 s | Quit (after one press the status shows "press Q again") |
@@ -331,10 +338,10 @@ Each milestone ends with something runnable and is its own PR.
 |---|---|---|
 | M0 | **Groundwork** in the shared packages: `Turns`/`PoseFromTurns`/`PulseFromTurn`, a streaming `OnsetDetector` with `Envelope` over a window, exported grid scoring. No behavior change. ([#10](https://github.com/nothinglefttolearn/nltl-animate/pull/10)) | nltl-animate tests and integration renders unchanged |
 | M1 | **Tracker and clock, without a window:** `internal/live/beat`, `internal/live/clock`, `nltl-live track mix.wav` printing a timeline (time, mode, BPM, confidence, bar) | Fixture tests pass; the timeline of a real mix looks right |
-| M2 | **First pixels:** Ebitengine window, single layout, grade shader, breath/shake/pulse from the clock, `--audio` file playback, one hard-coded scene | The breath visibly follows a rehearsal mix; the look calibration test is close for the built-in grades |
+| M2 | **First pixels:** Ebitengine window, single layout, grade shader, breath/shake/pulse from the clock, `--audio` file playback, one hard-coded scene, and the macOS CI job (the first code that only builds on macOS) | The breath visibly follows a rehearsal mix; the look calibration test is close for the built-in grades |
 | M3 | **Sets:** the Set file, `check`, director (bars, phrases, crossfades, end of list), single with switching, layers, shade, `free_motion`, `fit`, text | A rehearsal of a real Set runs end to end |
 | M4 | **Controls and status:** actions, keyboard in both windows, Bubble Tea status, intensity, ×2/÷2, tap, beat one, hold, blackout | Every action works in rehearsal |
-| M5 | **Gig-ready:** live input (`--input`, `devices`), fullscreen on a chosen display, preloading, supervisor and resume, caffeinate, reconnecting the input, logs, macOS CI job, the guide's live section | 2-hour soak passes; one home "gig" through a mixer and the projector |
+| M5 | **Gig-ready:** live input (`--input`, `devices`), fullscreen on a chosen display, preloading, supervisor and resume, caffeinate, reconnecting the input, logs, the guide's live section | 2-hour soak passes; one home "gig" through a mixer and the projector |
 | v1.1 | Grid layout (same and mixed tiles), MIDI mapping | |
 | v2 | Train, `react` (energy scaling the motion), Syphon output, phrase detection from energy | |
 
