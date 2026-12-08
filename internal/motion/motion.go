@@ -22,6 +22,10 @@ const AssumedBPM = 120
 // a dial: shake reads as texture, not rhythm.
 const shakeBeats = 2.0
 
+// shakeYRatio makes the vertical shake a little faster than the horizontal,
+// so the two never line up into a repeating loop.
+const shakeYRatio = 0.9
+
 // Motion is a named set of the six motion dials. Strengths are percentages
 // of what you see; rates are in beats.
 type Motion struct {
@@ -149,7 +153,7 @@ func (m Motion) MoveFilter(width, height, bpm int) string {
 
 	zoom := fmt.Sprintf("%.4f+%.4f*sin(2*PI*on/%.2f)", m.baseZoom(), m.Breath/100, breathPeriod)
 	x := fmt.Sprintf("iw/2-(iw/zoom/2)+%.1f*sin(2*PI*on/%.2f)", shakeX, shakePeriod)
-	y := fmt.Sprintf("ih/2-(ih/zoom/2)+%.1f*cos(2*PI*on/%.2f)", shakeY, shakePeriod*0.9)
+	y := fmt.Sprintf("ih/2-(ih/zoom/2)+%.1f*cos(2*PI*on/%.2f)", shakeY, shakePeriod*shakeYRatio)
 
 	return fmt.Sprintf(
 		"scale=%d:%d:force_original_aspect_ratio=increase,"+
@@ -178,15 +182,67 @@ type Pose struct {
 // pictures with different phases move against each other in time with the
 // same beat). Phase 0 is exactly MoveFilter's movement.
 func (m Motion) PoseAt(frame, width, height, bpm int, phase float64) Pose {
-	fpb := framesPerBeat(bpm)
-	on := float64(frame)
-	turn := func(periodFrames float64) float64 { return 2 * math.Pi * (on/periodFrames + phase) }
-	shakePeriod := shakeBeats * fpb
-	return Pose{
-		Zoom: m.baseZoom() + m.Breath/100*math.Sin(turn(m.BreathBeats*fpb)),
-		X:    m.Shake / 100 * float64(width) * math.Sin(turn(shakePeriod)),
-		Y:    m.Shake / 100 * float64(height) * math.Cos(turn(shakePeriod*0.9)),
+	return m.PoseFromTurns(m.TurnsAt(float64(frame)/framesPerBeat(bpm), phase), width, height)
+}
+
+// Turns is how far each of a motion's cycles has gone round, in whole
+// cycles (1 is once round, and 0.25 a quarter of the way). Breath, shake and
+// pulse each have their own, so something that changes their periods while
+// playing can advance each one by beats/period and keep it continuous,
+// instead of recomputing it from the beat, which would jump.
+type Turns struct {
+	Breath float64
+	ShakeX float64
+	ShakeY float64
+	Pulse  float64
+}
+
+// Periods is how many beats one cycle of each part of a motion takes.
+type Periods struct {
+	Breath float64
+	ShakeX float64
+	ShakeY float64
+	Pulse  float64
+}
+
+// Periods returns the motion's cycle lengths in beats.
+func (m Motion) Periods() Periods {
+	return Periods{
+		Breath: m.BreathBeats,
+		ShakeX: shakeBeats,
+		ShakeY: shakeBeats * shakeYRatio,
+		Pulse:  m.PulseBeats,
 	}
+}
+
+// TurnsAt is the turns at beat (beats since the start, at any tempo), with
+// every cycle started phase of the way round. It is what a clip at a fixed
+// tempo uses; see Turns for when not to.
+func (m Motion) TurnsAt(beat, phase float64) Turns {
+	p := m.Periods()
+	return Turns{
+		Breath: beat/p.Breath + phase,
+		ShakeX: beat/p.ShakeX + phase,
+		ShakeY: beat/p.ShakeY + phase,
+		Pulse:  beat/p.Pulse + phase,
+	}
+}
+
+// PoseFromTurns is the breath and shake for a width x height picture with
+// its cycles at t. The pulse is not part of a pose: see PulseFromTurn.
+func (m Motion) PoseFromTurns(t Turns, width, height int) Pose {
+	return Pose{
+		Zoom: m.baseZoom() + m.Breath/100*math.Sin(2*math.Pi*t.Breath),
+		X:    m.Shake / 100 * float64(width) * math.Sin(2*math.Pi*t.ShakeX),
+		Y:    m.Shake / 100 * float64(height) * math.Cos(2*math.Pi*t.ShakeY),
+	}
+}
+
+// PulseFromTurn is the pulse's brightness change with its cycle at turn, as
+// a fraction added to every channel (-1 to 1, 0 unchanged): the value
+// PulseExpr gives ffmpeg's eq filter at the same point in the cycle.
+func (m Motion) PulseFromTurn(turn float64) float64 {
+	return m.Pulse / 100 * math.Sin(2*math.Pi*turn)
 }
 
 // PulseExpr is the ffmpeg brightness expression for the pulse, in time t

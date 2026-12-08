@@ -178,3 +178,82 @@ func TestFFTMatchesDFT(t *testing.T) {
 		}
 	}
 }
+
+func TestOnsetDetectorInPiecesMatchesAllAtOnce(t *testing.T) {
+	samples := synth(fourOnTheFloor(132), 11)[:10*SampleRate]
+	whole := NewOnsetDetector().Write(samples)
+	if want := (len(samples)-frameSize)/hop + 1; len(whole) != want {
+		t.Fatalf("%d steps from %d samples, want %d", len(whole), len(samples), want)
+	}
+	if whole[0] != (BandFlux{}) {
+		t.Errorf("first step = %v, want zero flux", whole[0])
+	}
+	// Live audio arrives in blocks of whatever size the device likes,
+	// including ones shorter than a frame or a hop.
+	for _, block := range []int{1, 100, 128, 441, 512, 4096} {
+		d := NewOnsetDetector()
+		var got []BandFlux
+		for off := 0; off < len(samples); off += block {
+			got = append(got, d.Write(samples[off:min(off+block, len(samples))])...)
+		}
+		if len(got) != len(whole) {
+			t.Fatalf("blocks of %d: %d steps, want %d", block, len(got), len(whole))
+		}
+		for i := range got {
+			if got[i] != whole[i] {
+				t.Fatalf("blocks of %d: step %d = %v, want %v", block, i, got[i], whole[i])
+			}
+		}
+	}
+}
+
+func TestOnsetDetectorKeepsLittleAudio(t *testing.T) {
+	d := NewOnsetDetector()
+	block := make([]float32, 441)
+	for range 1000 {
+		d.Write(block)
+	}
+	if len(d.pending) >= frameSize {
+		t.Errorf("%d samples pending, want fewer than a frame (%d)", len(d.pending), frameSize)
+	}
+}
+
+func TestEnvelopeOfSilenceIsNil(t *testing.T) {
+	if env := Envelope(NewOnsetDetector().Write(make([]float32, 5*SampleRate))); env != nil {
+		t.Errorf("silence has an envelope: %d values", len(env))
+	}
+	if env := Envelope(nil); env != nil {
+		t.Error("no flux should give no envelope")
+	}
+}
+
+func TestBeatGridScoring(t *testing.T) {
+	const bpm = 128.0
+	p := fourOnTheFloor(bpm)
+	p.seconds = 20
+	env := Envelope(NewOnsetDetector().Write(synth(p, 12)))
+	if !ClearBeat(env, bpm) {
+		t.Fatal("a steady four-on-the-floor should be a clear beat")
+	}
+	// The best phase is where the kicks are: p.offset seconds in, modulo a
+	// beat. Steps are centered half a frame after they start.
+	period := 60 / bpm * EnvelopeRate
+	bestPhase, best := 0.0, 0.0
+	for ph := 0.0; ph < period; ph += 0.5 {
+		if s := PhaseScore(env, period, ph); s > best {
+			bestPhase, best = ph, s
+		}
+	}
+	if best != BestPhaseScore(env, bpm) {
+		t.Errorf("BestPhaseScore = %g, want %g", BestPhaseScore(env, bpm), best)
+	}
+	wantPhase := math.Mod(p.offset*EnvelopeRate-float64(frameSize)/2/hop+period, period)
+	if d := math.Abs(bestPhase - wantPhase); min(d, period-d) > 3 {
+		t.Errorf("best phase %g steps, want about %g (beat period %g)", bestPhase, wantPhase, period)
+	}
+
+	noise := Envelope(NewOnsetDetector().Write(synth(pattern{bpm: bpm, seconds: 20, noise: 0.3}, 13)))
+	if ClearBeat(noise, bpm) {
+		t.Error("noise should not be a clear beat")
+	}
+}
