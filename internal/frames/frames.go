@@ -62,3 +62,19 @@ func Cover(img image.Image, w, h int) *image.RGBA {
 	draw.CatmullRom.Scale(dst, dst.Bounds(), img, src, draw.Src, nil)
 	return dst
 }
+
+// Contain scales img so all of it fits in w x h and centers it on a
+// transparent w x h canvas, like CSS object-fit: contain: whatever shows
+// around it is up to what is drawn underneath.
+func Contain(img image.Image, w, h int) *image.RGBA {
+	b := img.Bounds()
+	sw, sh := b.Dx(), b.Dy()
+	dw, dh := w, sh*w/sw
+	if dh > h { // taller than the frame: fit the height instead
+		dw, dh = sw*h/sh, h
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	at := image.Rect((w-dw)/2, (h-dh)/2, (w-dw)/2+dw, (h-dh)/2+dh)
+	draw.CatmullRom.Scale(dst, at, img, b, draw.Src, nil)
+	return dst
+}

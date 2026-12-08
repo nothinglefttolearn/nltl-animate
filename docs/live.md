@@ -120,18 +120,25 @@ Notes:
 - Paths are relative to the Set file.
 - Everything a Scene names (grades, motions, layouts) resolves the way nltl-animate's flags do: custom ones from `config` first, then the built-ins.
 - `fit` matters because the output is 16:9 while artwork is often square. `cover` crops the image to fill the frame. `contain` shows all of it, on `background`. The breath's crop-in still keeps the image's own edges out of view.
-- Colors for the text are nltl-values token names, never hex codes, following that repo's "no local copies" rule. nltl-live pins nltl-values in `go.mod` and resolves the names with its Go package.
-- Unknown keys and out-of-range values are rejected when loading, as in `nltl.yaml`.
+- Colors (`background`, the text's `color`, `text_color`) are nltl-values token names, resolved with its Go package (pinned in `go.mod`), following that repo's "no local copies" rule. A hex color like `#000000` is accepted too, for a color nltl-values doesn't have.
+- Defaults as built:
+  - `bpm_range` [125, 145], `phrase_bars` 16, `crossfade_beats` 8, `free_bpm` 100, `wander` 25, `offset_ms` 0, `background` black, `end` loop;
+  - text: `every_bars` 64, `bars` 4, `color` art.primary;
+  - per scene: `layout` single, `hold_beats` 4 (live: a switch every bar, where nltl-animate switches every beat), `spread` 1, `grade` muted, `motion` steady, `seed` the scene's number, `fit` cover, `text` true. `bars` is required.
+- Unknown keys and out-of-range values are rejected when loading, as in `nltl.yaml`. Every problem is reported at once, each naming its scene.
 
 ## Commands
 
 ```
-nltl-live check  <set.yaml>                       # validate a Set: files, names, dials. No window.
+nltl-live check  <set.yaml>                       # validate a Set: files, names, dials, images, font. No window.
 nltl-live play   <set.yaml> [--input NAME] [--display N]   # a gig: fullscreen, live audio, auto-restart
-nltl-live play   <set.yaml> --audio mix.wav       # rehearsal: windowed, plays the file, hot reload
+nltl-live play   --audio mix.wav <set.yaml>       # rehearsal: windowed, plays the file (built in M3)
+nltl-live still  <set.yaml> --scene NAME --beat N # one moment of a scene as a PNG, on the CPU, anywhere
 nltl-live track  <audio>                          # the tracker's view of a recording, for tuning
 nltl-live devices                                 # list audio inputs and displays
 ```
+
+`still` renders with `internal/live/compose`, the CPU version of the GPU's drawing (see [Rendering](#rendering)), so a Set's looks can be checked without audio, a screen or a Mac. Hot reload while rehearsing is not built yet.
 
 `check` runs at the start of `play` too, before anything opens. `--resume` (used by the restarter; see [Reliability](#reliability)) starts at the scene saved in the state file.
 
@@ -140,13 +147,18 @@ nltl-live devices                                 # list audio inputs and displa
 One module and one repo. `cmd/nltl-live` is a second binary beside `cmd/nltl-animate`.
 
 ```
-cmd/nltl-live/            CLI (Cobra): check, play, track, devices; the restarter
+cmd/nltl-live/            CLI (Cobra): check, play, still, track, devices; the restarter
 internal/live/
   set/                    Set file: load, resolve names (through internal/config), validate
   beat/                   streaming beat tracker: PCM in, tempo + grid phase + confidence out
-  clock/                  the beat clock: locked / coasting / free, oscillators
-  scene/                  what each scene shows at a moment: layers of textures + uniforms
-  director/               moves through the Set: timing, phrases, crossfades, hold, actions
+  clock/                  the beat clock: locked / coasting / free
+  follow/                 audio up to a moment → tracker → clock (track and play share it)
+  scene/                  one scene at a moment: oscillators, layouts, images' quads, the look
+  director/               moves through the Set: timing, phrases, crossfades, the text's turns
+  compose/                a frame's scenes (Draw), the players behind them, and the CPU renderer
+  assets/                 a Set's images decoded and fitted, the text rendered, before the music
+  look/                   the grade as shader numbers, and the same arithmetic on the CPU
+  text/                   finding the sans font, drawing the words with their glow
   control/                actions; keyboard and (later) MIDI mappings
   status/                 Bubble Tea terminal status
   screen/      (darwin)   Ebitengine game: window, shaders, drawing scene output
@@ -266,7 +278,7 @@ Manual actions act on the clock too:
 - **Change:** the next scene crossfades in over the incoming scene's `crossfade_beats` (else the Set's). The crossfade starts at the boundary.
 - **Image switching** in single works as in nltl-animate (every `hold_beats` beats, shuffled by `seed`, with each appearance getting its own shade gain). It cuts in locked time and dissolves over about 1 beat in free time.
 - **End of the list:** `loop`, `shuffle` (a new order each time round, never repeating the last scene first) or `hold` (stay on the last scene).
-- **Text:** shows every `every_bars` bars, counted over the whole Set from the bar origin, so in locked time it lands on phrase boundaries. In free time it keeps the same rhythm on the free clock. It fades in and out over 1 beat within its `bars`. If it's due while the scene has `text: false`, or during a crossfade or blackout, it skips that turn and waits for the next. It is never shown late. A scene change while it shows takes the text out with the outgoing scene. The `text` action shows it right away, even on a `text: false` scene, since pressing the key is a deliberate choice.
+- **Text:** shows every `every_bars` bars, counted over the whole Set from the bar origin, so in locked time it lands on phrase boundaries. In free time it keeps the same rhythm on the free clock. It fades in and out over 1 beat within its `bars`. If it's due during a crossfade, it shows as soon as the crossfade ends (so at most the crossfade's beats late). That's needed because scene changes are phrase-aligned too: 32-bar scenes in 16-bar phrases change at bar 64, exactly when the text is due, every time, and skipping would mean never showing it. If the scene it would show on has `text: false`, or it's due during a blackout, it skips that turn, so it never turns up bars late. A scene change while it shows takes the text out with the outgoing scene. The `text` action shows it right away, even on a `text: false` scene, since pressing the key is a deliberate choice.
 - **Hold** stops the countdown. The current scene loops until hold is released, and then ends at the next phrase boundary.
 
 ## Controls and status
@@ -344,7 +356,7 @@ Each milestone ends with something runnable and is its own PR.
 | M0 | **Groundwork** in the shared packages: `Turns`/`PoseFromTurns`/`PulseFromTurn`, a streaming `OnsetDetector` with `Envelope` over a window, exported grid scoring. No behavior change. ([#10](https://github.com/nothinglefttolearn/nltl-animate/pull/10)) | nltl-animate tests and integration renders unchanged |
 | M1 | **Tracker and clock, without a window:** `internal/live/beat`, `internal/live/clock`, `nltl-live track mix.wav` printing a timeline (time, mode, BPM, confidence, bar) | Fixture tests pass; the timeline of a real mix looks right |
 | M2 | **First pixels:** Ebitengine window, single layout, grade shader, breath/shake/pulse from the clock, `--audio` file playback, one hard-coded scene (`nltl-live play --audio mix.wav cover.jpg` with `--grade`, `--motion`, `--free-motion` and `--config`, until M3's Sets), and macOS checks in CI without a Mac runner (lint as macOS, cross-compile), running it checked by hand on a Mac | The breath visibly follows a rehearsal mix; the look calibration test is close for the built-in grades |
-| M3 | **Sets:** the Set file, `check`, director (bars, phrases, crossfades, end of list), single with switching, layers, shade, `free_motion`, `fit`, text | A rehearsal of a real Set runs end to end |
+| M3 | **Sets:** the Set file, `check`, director (bars, phrases, crossfades, end of list), single with switching, layers, shade, `free_motion`, `fit`, text, and `still` (CPU stills of any scene) | A rehearsal of a real Set runs end to end |
 | M4 | **Controls and status:** actions, keyboard in both windows, Bubble Tea status, intensity, ×2/÷2, tap, beat one, hold, blackout | Every action works in rehearsal |
 | M5 | **Gig-ready:** live input (`--input`, `devices`), fullscreen on a chosen display, preloading, supervisor and resume, caffeinate, reconnecting the input, logs, the guide's live section | 2-hour soak passes; one home "gig" through a mixer and the projector |
 | v1.1 | Grid layout (same and mixed tiles), MIDI mapping | |

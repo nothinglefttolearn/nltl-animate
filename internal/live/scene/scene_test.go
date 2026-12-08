@@ -1,11 +1,15 @@
 package scene
 
 import (
+	"fmt"
 	"math"
+	"reflect"
 	"testing"
 
 	"github.com/nothinglefttolearn/nltl-animate/internal/grade"
+	"github.com/nothinglefttolearn/nltl-animate/internal/layout"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/clock"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/set"
 	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
 )
 
@@ -95,10 +99,18 @@ func TestPlace(t *testing.T) {
 	}
 }
 
-func TestPlayerFollowsTheClock(t *testing.T) {
-	m := get(t, "pound") // 12% pulse every beat
+func single(t *testing.T, motionName string, images int) set.Scene {
+	m := get(t, motionName)
 	g, _ := grade.Get("muted")
-	p := NewPlayer(Single{Motion: m, FreeMotion: FreeMotion(m), Grade: g})
+	sc := set.Scene{Layout: set.Single, Motion: m, FreeMotion: FreeMotion(m), Grade: g, HoldBeats: 4, Seed: 7, Spread: 1}
+	for i := range images {
+		sc.Images = append(sc.Images, fmt.Sprintf("%d.png", i))
+	}
+	return sc
+}
+
+func TestPlayerFollowsTheClock(t *testing.T) {
+	p := NewPlayer(single(t, "pound", 1)) // 12% pulse every beat
 	// Locked: a quarter beat in, the pulse is at its brightest.
 	p.Frame(clock.State{Beat: 0}, 1920, 1080)
 	if f := p.Frame(clock.State{Beat: 0.25}, 1920, 1080); math.Abs(f.Look.Brightness-0.12) > 1e-9 {
@@ -115,9 +127,100 @@ func TestPlayerFollowsTheClock(t *testing.T) {
 	if f := p.Frame(clock.State{Beat: 2.25, FreeWeight: 0.5}, 1920, 1080); math.Abs(f.Look.Brightness-0.06) > 1e-9 {
 		t.Errorf("pulse half free: %g", f.Look.Brightness)
 	}
-	// The clock never goes back, but if a state repeats nothing moves.
+	// The same beat twice gives the same frame.
 	a := p.Frame(clock.State{Beat: 3}, 1920, 1080)
-	if b := p.Frame(clock.State{Beat: 3}, 1920, 1080); a != b {
+	if b := p.Frame(clock.State{Beat: 3}, 1920, 1080); !reflect.DeepEqual(a, b) {
 		t.Error("the same beat twice should give the same frame")
+	}
+}
+
+func TestSingleSwitchesLikeNltlAnimate(t *testing.T) {
+	sc := single(t, "shifting", 5) // shade 15%
+	// nltl-animate's order, one frame per switch, and its shades.
+	want := layout.Sequence(5, 40, 1, sc.Seed)
+	shader := sc.Motion.Shader(sc.Seed)
+	// The scene starts at beat 10: appearances count from its start.
+	p := NewPlayer(sc)
+	p.Frame(clock.State{Beat: 10}, 1920, 1080)
+	for k := range 40 {
+		f := p.Frame(clock.State{Beat: 10 + float64(k)*4 + 1}, 1920, 1080)
+		if len(f.Layers) != 1 {
+			t.Fatalf("appearance %d: %d layers", k, len(f.Layers))
+		}
+		l := f.Layers[0]
+		if l.Image != want[k] || l.Gain != shader.Gain(k, 0) || l.Alpha != 1 {
+			t.Fatalf("appearance %d: image %d gain %g, want image %d gain %g", k, l.Image, l.Gain, want[k], shader.Gain(k, 0))
+		}
+	}
+	// One image: always it, still a new shade each time.
+	p = NewPlayer(single(t, "shifting", 1))
+	p.Frame(clock.State{Beat: 0}, 1920, 1080)
+	a := p.Frame(clock.State{Beat: 1}, 1920, 1080).Layers[0]
+	b := p.Frame(clock.State{Beat: 5}, 1920, 1080).Layers[0]
+	if a.Image != 0 || b.Image != 0 || a.Gain == b.Gain {
+		t.Errorf("one image: %+v then %+v", a, b)
+	}
+}
+
+func TestSingleDissolvesInFreeTime(t *testing.T) {
+	p := NewPlayer(single(t, "steady", 3))
+	p.Frame(clock.State{Beat: 0, FreeWeight: 1}, 1920, 1080)
+	// Half a beat after the switch at beat 4: the new image half in, over
+	// the old one.
+	f := p.Frame(clock.State{Beat: 4.5, FreeWeight: 1}, 1920, 1080)
+	if len(f.Layers) != 2 || f.Layers[0].Alpha != 1 || math.Abs(f.Layers[1].Alpha-0.5) > 1e-9 {
+		t.Fatalf("dissolve: %+v", f.Layers)
+	}
+	if f.Layers[0].Image == f.Layers[1].Image {
+		t.Error("the dissolve should be between two images")
+	}
+	// After the beat, only the new one.
+	if f := p.Frame(clock.State{Beat: 5.1, FreeWeight: 1}, 1920, 1080); len(f.Layers) != 1 {
+		t.Errorf("after the dissolve: %+v", f.Layers)
+	}
+	// Locked: a cut.
+	q := NewPlayer(single(t, "steady", 3))
+	q.Frame(clock.State{Beat: 0}, 1920, 1080)
+	if f := q.Frame(clock.State{Beat: 4.01}, 1920, 1080); len(f.Layers) != 1 {
+		t.Errorf("locked switch should cut: %+v", f.Layers)
+	}
+}
+
+func TestLayers(t *testing.T) {
+	sc := single(t, "shifting", 3)
+	sc.Layout = set.Layers
+	p := NewPlayer(sc)
+	p.Frame(clock.State{Beat: 0}, 1920, 1080)
+	f := p.Frame(clock.State{Beat: 1.3}, 1920, 1080)
+	if len(f.Layers) != 3 {
+		t.Fatalf("%d layers", len(f.Layers))
+	}
+	shader := sc.Motion.Shader(sc.Seed)
+	for i, l := range f.Layers {
+		// Each layer is its own image, a third of a cycle behind the last,
+		// with its own shade, as nltl-animate's layers.
+		want := Place(sc.Motion.PoseFromTurns(sc.Motion.TurnsAt(1.3, layout.LayerPhase(i, 3, 1)), 1920, 1080), 1920, 1080)
+		if l.Image != i || l.Gain != shader.Gain(i, 0) || math.Abs(l.Quad.Left-want.Left) > 1e-6 || math.Abs(l.Quad.Width-want.Width) > 1e-6 {
+			t.Errorf("layer %d: %+v, want quad %+v", i, l, want)
+		}
+	}
+	if f.Layers[0].Quad == f.Layers[1].Quad {
+		t.Error("layers should move against each other")
+	}
+}
+
+func TestTextQuad(t *testing.T) {
+	sc := single(t, "nervous", 1) // strong shake
+	p := NewPlayer(sc)
+	p.Frame(clock.State{Beat: 0}, 1920, 1080)
+	f := p.Frame(clock.State{Beat: 0.7}, 1920, 1080)
+	img, text := f.Layers[0].Quad, f.Text
+	// Same zoom (the breath), half the shake.
+	if img.Width != text.Width {
+		t.Errorf("text zoom %g, image %g", text.Width, img.Width)
+	}
+	center := func(q Quad) float64 { return q.Left + q.Width/2 }
+	if d, dt := center(img)-960, center(text)-960; math.Abs(dt-d/2) > 1e-6 || d == 0 {
+		t.Errorf("text shake %g, image %g", dt, d)
 	}
 }

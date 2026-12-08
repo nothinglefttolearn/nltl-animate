@@ -152,3 +152,20 @@ func TestGrainSpread(t *testing.T) {
 		t.Errorf("grain on gray: mean %.1f, spread %.1f levels", mean, std)
 	}
 }
+
+func TestBlurThenGradeIsApply(t *testing.T) {
+	src := testImage(64, 48)
+	dream, _ := grade.Get("dream")
+	p := ForGrade(dream, 200) // a strong blur on this small image
+	whole := Apply(src, p, nil)
+	split := Grade(Blur(src, p), p, nil)
+	for i := range whole.Pix {
+		// Blur rounds to 8 bits before the grade; a level or so apart.
+		if d := math.Abs(float64(whole.Pix[i]) - float64(split.Pix[i])); d > 2 {
+			t.Fatalf("byte %d: %d vs %d", i, whole.Pix[i], split.Pix[i])
+		}
+	}
+	if Blur(src, Params{}).RGBAAt(10, 10) != src.RGBAAt(10, 10) {
+		t.Error("no blur should leave the image")
+	}
+}
