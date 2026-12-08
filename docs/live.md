@@ -1,6 +1,6 @@
 # nltl-live: design and plan
 
-Status: **proposed**, nothing built yet. This is the plan for a second tool in this repo, `nltl-live`. It plays the same layouts, grades and motions as nltl-animate in real time, following the music coming out of a DJ mixer, so a DJ set can have visuals while the music stays improvised.
+Status: **being built**, in the milestones under [Plan](#plan); M0–M4 are done, so a Set can be rehearsed against a recording with every live control. This is the plan for a second tool in this repo, `nltl-live`. It plays the same layouts, grades and motions as nltl-animate in real time, following the music coming out of a DJ mixer, so a DJ set can have visuals while the music stays improvised.
 
 Decisions with lasting consequences are in [ADR 0003](adr/0003-live-renders-on-the-gpu.md) (a GPU renderer instead of ffmpeg) and [ADR 0004](adr/0004-one-clock-locked-and-free.md) (one clock with locked and free time). New terms are in [CONTEXT.md](../CONTEXT.md) under _Live_.
 
@@ -132,7 +132,7 @@ Notes:
 ```
 nltl-live check  <set.yaml>                       # validate a Set: files, names, dials, images, font. No window.
 nltl-live play   <set.yaml> [--input NAME] [--display N]   # a gig: fullscreen, live audio, auto-restart
-nltl-live play   --audio mix.wav <set.yaml>       # rehearsal: windowed, plays the file (built in M3)
+nltl-live play   --audio mix.wav <set.yaml>       # rehearsal: windowed, plays the file, live controls (built in M3–M4)
 nltl-live still  <set.yaml> --scene NAME --beat N # one moment of a scene as a PNG, on the CPU, anywhere
 nltl-live track  <audio>                          # the tracker's view of a recording, for tuning
 nltl-live devices                                 # list audio inputs and displays
@@ -160,6 +160,7 @@ internal/live/
   look/                   the grade as shader numbers, and the same arithmetic on the CPU
   text/                   finding the sans font, drawing the words with their glow
   control/                actions; keyboard and (later) MIDI mappings
+  show/                   a Set as it plays: audio in, actions, frames out, the log and status
   status/                 Bubble Tea terminal status
   screen/      (darwin)   Ebitengine game: window, shaders, drawing scene output
   audioin/     (darwin)   live audio capture (malgo / miniaudio, cgo) and file playback
@@ -189,7 +190,7 @@ The ffmpeg translation (`MoveFilter`, `PulseExpr`, `Grade.Filter`) stays where i
 - **Tracker goroutine:** drains the ring and updates the onset envelope. Every 0.5 s it re-estimates the tempo and phase, then publishes a snapshot (atomic pointer).
 - **Status goroutine:** Bubble Tea, redrawn ~10 times a second from snapshots.
 
-Actions from the keyboard (terminal or window), and later MIDI, go into one channel that the director drains in `Update`.
+Actions from the keyboard (terminal or window), and later MIDI, go into one channel drained in `Update`, where `internal/live/show` applies them to the clock and the director. The log lines it writes go to the status goroutine through a queue, so drawing never waits for the terminal.
 
 ### cgo and CI
 
@@ -241,11 +242,12 @@ State: `beat` (float, only ever increasing), `rate` (beats per second), and a mo
 
 **Oscillators.** Breath, shake and pulse each integrate their own turn: `turn += Δbeat / period_beats`. Changing a period (a scene change, a blend to `free_motion`, intensity) then only changes how fast the turn advances, never where it is, so nothing jumps. Without this, `sin(2π·beat/breath_beats)` would lurch whenever `breath_beats` changed. The turns go into `motion.PoseFromTurns` and `motion.PulseFromTurn`, as in nltl-animate. Each layer in layers adds its `LayerPhase` to the turns.
 
-Manual actions act on the clock too:
+Manual actions act on the clock too. None of them moves the beat position: they change the grid the clock follows, which it eases onto as it does any phase error, or how bars are counted.
 
-- **×2 and ÷2** double or halve the published tempo until the tracker's estimate moves away from it.
-- **Tap** sets the tempo from 4 or more taps.
-- **"Beat 1 is now"** snaps the bar count, and also the phase when the tracker isn't confident.
+- **×2 and ÷2** double or halve the tracked tempo (in free time, the free tempo) until the tracker's tempo moves more than 3% from where it was when pressed, which means a new track. Each undoes the other, and the factor stays within ÷2 to ×2. Halved, the clock keeps to every other one of the tracker's beats, counting them as they go by, since the tracker's latest beat alternates between the half tempo's beats and off-beats.
+- **Tap** sets the tempo and the beat from 4 or more taps (a straight line through the last 8 of a run; a pause over 2 s starts a new run). It locks the clock straight away, because tapping is deliberate. The taps stand in for the tracker until it is confident of a tempo within 3% of the tapped one (it is more precise, so it takes over, keeping the beat where the taps put it if its grid is on their off-beat) or of a tempo 3% away from where it was when tapped (a new track). So tapping fixes a tracker that's sure of the wrong tempo, and fills in where there's no beat to track.
+- **"Beat 1 is now"** counts bars afresh from the nearest beat. In free time there are no beats to snap to, so bars count from that exact moment, and when the clock next locks it keeps that count, snapped to the nearest beat, instead of counting from the lock. Counting bars afresh is never a phrase boundary, so it can't change the scene or bring the text by itself.
+- **Half beat** moves the grid half a beat, or back. It lasts until the tracker places its grid afresh (its beat moves more than 0.2 beat between estimates), which may put it right by itself.
 
 ## Rendering
 
@@ -279,13 +281,15 @@ Manual actions act on the clock too:
 - **Image switching** in single works as in nltl-animate (every `hold_beats` beats, shuffled by `seed`, with each appearance getting its own shade gain). It cuts in locked time and dissolves over about 1 beat in free time.
 - **End of the list:** `loop`, `shuffle` (a new order each time round, never repeating the last scene first) or `hold` (stay on the last scene).
 - **Text:** shows every `every_bars` bars, counted over the whole Set from the bar origin, so in locked time it lands on phrase boundaries. In free time it keeps the same rhythm on the free clock. It fades in and out over 1 beat within its `bars`. If it's due during a crossfade, it shows as soon as the crossfade ends (so at most the crossfade's beats late). That's needed because scene changes are phrase-aligned too: 32-bar scenes in 16-bar phrases change at bar 64, exactly when the text is due, every time, and skipping would mean never showing it. If the scene it would show on has `text: false`, or it's due during a blackout, it skips that turn, so it never turns up bars late. A scene change while it shows takes the text out with the outgoing scene. The `text` action shows it right away, even on a `text: false` scene, since pressing the key is a deliberate choice.
-- **Hold** stops the countdown. The current scene loops until hold is released, and then ends at the next phrase boundary.
+- **Hold** stops the countdown. The current scene loops until hold is released, and then ends at the next phrase boundary (in free time, at once if its bars are up).
+- **Next and previous** start the crossfade at once, over the incoming scene's `crossfade_beats`, and the new scene plays its `bars` from there. Pressed during a crossfade, the new scene fades in over both, so nothing on screen jumps; up to 3 scenes show at once, and pressing faster than that drops the bottom one. Next from the last scene goes round to the first, whatever `end` says, and previous from the first goes to the last. In a Set of one scene they do nothing.
+- **Blackout** fades the picture to `background` over 2 beats, and back. Toggled half way, it turns round from where it is. Scenes keep playing and changing under it.
 
 ## Controls and status
 
 Controls are named actions, and keyboard and MIDI mappings both trigger the same ones.
 
-| Action | Key (proposal) | What it does |
+| Action | Key | What it does |
 |---|---|---|
 | `next` / `previous` | → / ← | Start the crossfade to the next or previous scene now |
 | `hold` | H | Toggle hold |
@@ -295,26 +299,27 @@ Controls are named actions, and keyboard and MIDI mappings both trigger the same
 | `beat_one` | 1 | "Beat 1 is now" |
 | `half_beat` | 2 | Move the beat grid half a beat, for a syncopated track where the tracker settled on the off-beat |
 | `text` | N | Show the text now, for its usual `bars` |
-| `intensity_up` / `intensity_down` | = / - | Intensity 0–150% in steps of 10 (100 = as designed) |
-| `quit` | Q twice within 2 s | Quit (after one press the status shows "press Q again") |
+| `intensity_up` / `intensity_down` | = (or +) / - | Intensity 0–150% in steps of 10 (100 = as designed). It eases to the new setting over a quarter of a beat |
+| `quit` | Q twice within 2 s | Quit (after one press the status shows "press Q again"). Ctrl+C in the terminal quits at once; Escape does nothing |
 
-The keys work whether the terminal or the visuals window has focus. MIDI (v1.1) adds a `midi:` mapping in the Set or a separate file: note or CC → action, with a CC able to set intensity directly.
+The keys work whether the terminal or the visuals window has focus. They are matched as typed (letters in either case), so on any keyboard layout ] is wherever that layout has it. MIDI (v1.1) adds a `midi:` mapping in the Set or a separate file: note or CC → action, with a CC able to set intensity directly.
 
 **The terminal status** (Bubble Tea, in the terminal that started `play`):
 
 ```
- nltl-live · gig-2027-01.yaml                                   21:47:03
- ───────────────────────────────────────────────────────────────────────
+ nltl-live · gig-2027-01.yaml                                      21:47:03
+ ──────────────────────────────────────────────────────────────────────────
  SCENE  3/9  cutouts          layers · dream · slow-breath
-        next: notebook        in 13 bars (phrase at bar 64)     HOLD off
- CLOCK  LOCKED  132.0 BPM     confidence 6.1 ████████░░        bar 51.3
- AUDIO  Scarlett 2i2 in 1+2   level ▆▆▅▆▇▆▅  energy ▃▅▇▇▅▃
- LOOK   intensity 100%        blackout off      text at bar 128
- ───────────────────────────────────────────────────────────────────────
- ←/→ scene  H hold  B blackout  [/] tempo ÷2/×2  T tap  1 beat one  N text  -/= intensity
+        next: notebook         in 13 bars (phrase at bar 64)        HOLD off
+ CLOCK  LOCKED   132.0 BPM  confidence  6.1 ██████░░░░  bar 51.3
+ AUDIO  mix.wav at 12:34       level ▅▆▆▆▆▆▅
+ LOOK   intensity 100%         blackout off      text at bar 128
+ ──────────────────────────────────────────────────────────────────────────
+ ←/→ scene  H hold  B blackout  N text  -/= intensity  Q Q quit
+ [/] tempo ÷2/×2  T tap  1 beat one  2 half beat
 ```
 
-The clock line turns amber when coasting, shows "FREE · drifting around 100" in free time, and turns red when the audio input is lost.
+The clock line turns amber when coasting and shows "FREE · drifting around 100" in free time. It adds ×2 or ÷2, "tapped" and "½ beat" while those are in effect. HOLD and BLACKOUT turn amber when on. The level meter runs from −48 dB to full scale. Each mode change, scene start and action is also logged above the status, with the time into the audio. Still to come: the input's name, and the clock line turning red when the input is lost (M5); an energy meter waits for `react` (v2).
 
 ## Reliability
 
@@ -357,7 +362,7 @@ Each milestone ends with something runnable and is its own PR.
 | M1 | **Tracker and clock, without a window:** `internal/live/beat`, `internal/live/clock`, `nltl-live track mix.wav` printing a timeline (time, mode, BPM, confidence, bar) | Fixture tests pass; the timeline of a real mix looks right |
 | M2 | **First pixels:** Ebitengine window, single layout, grade shader, breath/shake/pulse from the clock, `--audio` file playback, one hard-coded scene (`nltl-live play --audio mix.wav cover.jpg` with `--grade`, `--motion`, `--free-motion` and `--config`, until M3's Sets), and macOS checks in CI without a Mac runner (lint as macOS, cross-compile), running it checked by hand on a Mac | The breath visibly follows a rehearsal mix; the look calibration test is close for the built-in grades |
 | M3 | **Sets:** the Set file, `check`, director (bars, phrases, crossfades, end of list), single with switching, layers, shade, `free_motion`, `fit`, text, and `still` (CPU stills of any scene) | A rehearsal of a real Set runs end to end |
-| M4 | **Controls and status:** actions, keyboard in both windows, Bubble Tea status, intensity, ×2/÷2, tap, beat one, hold, blackout | Every action works in rehearsal |
+| M4 | **Controls and status:** actions, keyboard in both windows, Bubble Tea status, intensity, ×2/÷2, tap, beat one, half beat, hold, blackout, next/previous | Every action works in rehearsal |
 | M5 | **Gig-ready:** live input (`--input`, `devices`), fullscreen on a chosen display, preloading, supervisor and resume, caffeinate, reconnecting the input, logs, the guide's live section | 2-hour soak passes; one home "gig" through a mixer and the projector |
 | v1.1 | Grid layout (same and mixed tiles), MIDI mapping | |
 | v2 | Train, `react` (energy scaling the motion), Syphon output, phrase detection from energy | |

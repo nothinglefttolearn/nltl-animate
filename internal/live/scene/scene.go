@@ -56,6 +56,16 @@ func Blend(a, b motion.Motion, weight float64) motion.Motion {
 	return m
 }
 
+// Scale is m with every strength (breath, shake, pulse and shade) times k:
+// intensity. The periods stay as they are.
+func Scale(m motion.Motion, k float64) motion.Motion {
+	m.Breath *= k
+	m.Shake *= k
+	m.Pulse *= k
+	m.Shade *= k
+	return m
+}
+
 // FreeMotion is the default motion for free time: m without its pulse, as a
 // brightness swell with no beat to swell to looks wrong.
 func FreeMotion(m motion.Motion) motion.Motion {
@@ -100,6 +110,8 @@ type Player struct {
 	start    float64
 	lastBeat float64
 	started  bool
+	// intensity scales the motion's strengths (1 as designed).
+	intensity float64
 }
 
 // NewPlayer plays sc.
@@ -108,14 +120,29 @@ func NewPlayer(sc set.Scene) *Player {
 		scene:  sc,
 		shader: sc.Motion.Shader(sc.Seed),
 		order:  newOrder(len(sc.Images), sc.Seed),
+
+		intensity: 1,
 	}
+}
+
+// SetIntensity scales the motion's strengths from the next Frame on: 1 is
+// as designed, 0 is still.
+func (p *Player) SetIntensity(k float64) { p.intensity = max(0, k) }
+
+// gain is appearance i's shade, scaled by the intensity.
+func (p *Player) gain(i int) float64 {
+	g := p.shader.Gain(i, 0)
+	if p.intensity == 1 {
+		return g
+	}
+	return 1 + (g-1)*p.intensity
 }
 
 // Frame advances the scene to the clock's state and says what to draw on a
 // w x h output. States must come in order; the size may change between
 // frames (a window being resized) without disturbing the motion.
 func (p *Player) Frame(s clock.State, w, h int) Frame {
-	m := Blend(p.scene.Motion, p.scene.FreeMotion, s.FreeWeight)
+	m := Scale(Blend(p.scene.Motion, p.scene.FreeMotion, s.FreeWeight), p.intensity)
 	if !p.started {
 		p.started, p.start = true, s.Beat
 	} else {
@@ -136,17 +163,17 @@ func (p *Player) Frame(s clock.State, w, h int) Frame {
 		n := len(p.scene.Images)
 		for i := range n {
 			pose := m.PoseFromTurns(p.osc.Turns(layout.LayerPhase(i, n, p.scene.Spread)), w, h)
-			f.Layers = append(f.Layers, Layer{Image: i, Quad: Place(pose, w, h), Alpha: 1, Gain: p.shader.Gain(i, 0)})
+			f.Layers = append(f.Layers, Layer{Image: i, Quad: Place(pose, w, h), Alpha: 1, Gain: p.gain(i)})
 		}
 	default: // single
 		q := Place(m.PoseFromTurns(turns, w, h), w, h)
 		beat := s.Beat - p.start
 		k := int(math.Floor(beat / p.scene.HoldBeats))
-		cur := Layer{Image: p.order.at(k), Quad: q, Alpha: 1, Gain: p.shader.Gain(k, 0)}
+		cur := Layer{Image: p.order.at(k), Quad: q, Alpha: 1, Gain: p.gain(k)}
 		// A switch cuts in locked time and dissolves over a beat in free
 		// time, in proportion as the clock goes free.
 		if into := beat - float64(k)*p.scene.HoldBeats; k > 0 && into < s.FreeWeight {
-			f.Layers = append(f.Layers, Layer{Image: p.order.at(k - 1), Quad: q, Alpha: 1, Gain: p.shader.Gain(k-1, 0)})
+			f.Layers = append(f.Layers, Layer{Image: p.order.at(k - 1), Quad: q, Alpha: 1, Gain: p.gain(k - 1)})
 			cur.Alpha = into / s.FreeWeight
 		}
 		f.Layers = append(f.Layers, cur)

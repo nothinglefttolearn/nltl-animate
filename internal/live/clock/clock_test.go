@@ -34,6 +34,12 @@ type segment struct {
 // every half second as the tracker would, and returns every frame's state.
 func run(t *testing.T, cfg Config, segments ...segment) []State {
 	t.Helper()
+	return runActing(t, cfg, nil, segments...)
+}
+
+// runActing is run, calling act (if not nil) before every frame's Advance.
+func runActing(t *testing.T, cfg Config, act func(c *Clock, now float64), segments ...segment) []State {
+	t.Helper()
 	c, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -57,6 +63,9 @@ func run(t *testing.T, cfg Config, segments ...segment) []State {
 			}
 			c.Observe(snap)
 			nextSnap += 0.5
+		}
+		if act != nil {
+			act(c, now)
 		}
 		states = append(states, c.Advance(now))
 	}

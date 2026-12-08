@@ -59,6 +59,20 @@ const (
 	// (as a fraction), so even half a beat off eases in over a few bars.
 	correctionGain = 0.25
 	maxCorrection  = 0.08
+
+	// sameTempo is how close two tempos are, as a fraction, to count as the
+	// same: a manual tempo stays until the tracker's moves further than this
+	// from where it was (a new track), and a tapped one hands over to the
+	// tracker once they agree this closely.
+	sameTempo = 0.03
+	// tapGap ends a run of taps: a longer pause starts a new one.
+	tapGap = 2.0
+	// minTaps is how many taps set a tempo, and maxTaps how many of the
+	// latest are fitted.
+	minTaps, maxTaps = 4, 8
+	// gridJump is how far, in beats, the tracker's grid has to move between
+	// snapshots to count as placed afresh rather than nudged.
+	gridJump = 0.2
 )
 
 // Config is the Set's settings for the clock.
@@ -116,6 +130,18 @@ type State struct {
 	// PhaseError is how far, in beats (-0.5 to 0.5), the clock is from the
 	// tracker's beat grid while locked; 0 otherwise.
 	PhaseError float64
+	// Epoch counts the times bars were counted afresh (a lock from free,
+	// BeatOne), so whoever counts phrases knows a jump in Bar is not a
+	// boundary being crossed.
+	Epoch int
+
+	// Manual adjustments in effect: Factor is the tempo multiplier from
+	// Double and Half (1 for none), Tapped is true while a tapped tempo
+	// stands in for the tracker's, and HalfBeat while the grid is moved
+	// half a beat.
+	Factor   float64
+	Tapped   bool
+	HalfBeat bool
 }
 
 // Clock turns tracker Snapshots into a smooth State. Feed it every Snapshot
@@ -136,14 +162,32 @@ type Clock struct {
 	noisePhases     [3]float64
 	phaseError      float64
 	haveObservation bool
+	epoch           int
+
+	// Manual adjustments (see Double, Tap, BeatOne, HalfBeat).
+	factor     float64 // tempo multiplier: 0.5, 1 or 2
+	factorFrom float64 // the tracker's tempo when the factor was set
+	// odd is whether the tracker's latest beat is an off-beat of the half
+	// tempo, while the factor is 0.5.
+	odd        bool
+	tap        *tapped
+	taps       []float64 // the current run of taps
+	shift      float64   // added to the grid's phase: 0 or 0.5 beat
+	userOrigin bool      // BeatOne in free time: keep its bars at the next lock
+}
+
+// tapped is a tempo and grid from tapping along.
+type tapped struct {
+	bpm, beatAt float64
+	from        float64 // the tracker's tempo when it was tapped
 }
 
 func New(cfg Config) (*Clock, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	rng := rand.New(rand.NewPCG(cfg.Seed, 0x636c6f636b))     //nolint:gosec // visual randomness, not security
-	c := &Clock{cfg: cfg, confidentSince: -1, freeWeight: 1} // it starts free
+	rng := rand.New(rand.NewPCG(cfg.Seed, 0x636c6f636b))                //nolint:gosec // visual randomness, not security
+	c := &Clock{cfg: cfg, confidentSince: -1, freeWeight: 1, factor: 1} // it starts free
 	for i := range c.noisePhases {
 		c.noisePhases[i] = rng.Float64()
 	}
@@ -154,6 +198,16 @@ func New(cfg Config) (*Clock, error) {
 // Observe takes the tracker's latest Snapshot.
 func (c *Clock) Observe(s beat.Snapshot) {
 	if s.Confident && s.BPM > 0 {
+		c.release(s)
+	}
+	if c.snap.BPM > 0 && s.BPM > 0 {
+		// Count the tracker's beats since the last snapshot, so the half
+		// tempo keeps its own beats.
+		if n := math.Round((s.BeatAt - c.snap.BeatAt) * c.snap.BPM / 60); math.Mod(n, 2) != 0 {
+			c.odd = !c.odd
+		}
+	}
+	if s.Confident && s.BPM > 0 {
 		if c.confidentSince < 0 {
 			c.confidentSince = s.At
 		}
@@ -163,6 +217,120 @@ func (c *Clock) Observe(s beat.Snapshot) {
 	c.snap = s
 	c.haveObservation = true
 }
+
+// release ends manual adjustments the confident snapshot s makes
+// unnecessary or out of date.
+func (c *Clock) release(s beat.Snapshot) {
+	moved := func(from float64) bool { return !near(s.BPM, from) }
+	if c.factor != 1 && moved(c.factorFrom) {
+		c.factor = 1 // a new track
+	}
+	if t := c.tap; t != nil {
+		switch {
+		case near(s.BPM, t.bpm):
+			// The tracker agrees, and is more precise: it takes over. Keep
+			// the beat where the taps put it, if the tracker's grid is on the
+			// off-beat of it.
+			c.tap = nil
+			c.shift = 0
+			if d := wrap((t.beatAt - s.BeatAt) * s.BPM / 60); math.Abs(d) > 0.25 {
+				c.shift = 0.5
+			}
+		case moved(t.from):
+			c.tap, c.shift = nil, 0 // a new track
+		}
+		return
+	}
+	// The tracker placing its grid afresh (after a breakdown, say) may put
+	// it right this time: a half-beat correction no longer applies.
+	if c.shift != 0 && c.snap.BPM > 0 && c.snap.Confident {
+		if d := wrap((s.BeatAt - c.snap.BeatAt) * c.snap.BPM / 60); math.Abs(d) > gridJump {
+			c.shift = 0
+		}
+	}
+}
+
+// near reports whether tempo a is within sameTempo of b.
+func near(a, b float64) bool { return b > 0 && math.Abs(a-b) <= sameTempo*b }
+
+func wrap(x float64) float64 { return x - math.Round(x) }
+
+// Double doubles the tempo the clock follows, or undoes Half. It lasts until
+// the tracker's tempo moves away from where it was (a new track).
+func (c *Clock) Double() { c.setFactor(min(2, c.factor*2)) }
+
+// Half halves the tempo the clock follows, or undoes Double.
+func (c *Clock) Half() { c.setFactor(max(0.5, c.factor/2)) }
+
+func (c *Clock) setFactor(f float64) {
+	c.factor = f
+	c.factorFrom = c.snap.BPM
+	if f < 1 {
+		// Of the tracker's beats, take every other one: the ones nearer the
+		// clock's own beats, so it has less to catch up.
+		c.odd = false
+		even := math.Abs(c.errorFromGrid())
+		c.odd = true
+		if math.Abs(c.errorFromGrid()) >= even {
+			c.odd = false
+		}
+	}
+}
+
+// Tap is a tap along with the beat at time t. From the fourth tap in a row
+// (each within tapGap of the last), the clock follows the tapped tempo and
+// beat instead of the tracker's, and locks to it straight away. That lasts
+// until the tracker is confident of the same tempo (it is more precise, so
+// it takes over), or of a tempo away from where it was (a new track).
+func (c *Clock) Tap(t float64) {
+	if n := len(c.taps); n > 0 && (t-c.taps[n-1] > tapGap || t <= c.taps[n-1]) {
+		c.taps = c.taps[:0]
+	}
+	c.taps = append(c.taps, t)
+	if len(c.taps) > maxTaps {
+		c.taps = c.taps[len(c.taps)-maxTaps:]
+	}
+	if len(c.taps) < minTaps {
+		return
+	}
+	// The straight line through the taps: its slope is the beat's length.
+	n := float64(len(c.taps))
+	var si, st, sii, sit float64
+	for i, tt := range c.taps {
+		x := float64(i)
+		si, st, sii, sit = si+x, st+tt, sii+x*x, sit+x*tt
+	}
+	period := (n*sit - si*st) / (n*sii - si*si)
+	bpm := 60 / period
+	if bpm < 30 || bpm > 300 {
+		return
+	}
+	last := (st-period*si)/n + period*(n-1)
+	c.tap = &tapped{bpm: bpm, beatAt: last, from: c.snap.BPM}
+	c.factor, c.shift = 1, 0
+}
+
+// BeatOne says the beat now is the first of a bar (and of a phrase): bars
+// are counted afresh from the nearest beat. In free time there are no beats
+// to snap to, so they count from this exact moment, and the clock keeps
+// that when it next locks.
+func (c *Clock) BeatOne() {
+	switch c.mode {
+	case Locked:
+		c.barOrigin = math.Round(c.beat + c.errorFromGrid())
+	case Coasting:
+		c.barOrigin = math.Round(c.beat)
+	case Free:
+		c.barOrigin = c.beat
+		c.userOrigin = true
+	}
+	c.epoch++
+}
+
+// HalfBeat moves the beat grid half a beat (or back), for a track whose
+// beat the tracker found on the off-beat. The clock eases over to it as to
+// any other phase error. It lasts until the tracker places its grid afresh.
+func (c *Clock) HalfBeat() { c.shift = 0.5 - c.shift }
 
 // Advance moves the clock to time t and returns its State there. t must not
 // go backwards; an earlier t is treated as no time passing.
@@ -182,9 +350,9 @@ func (c *Clock) Advance(t float64) State {
 	target := c.base
 	switch {
 	case c.mode == Locked, arming:
-		target = c.snap.BPM / 60
+		target = c.bpm() / 60
 	case c.mode == Free:
-		target = c.freeRate(c.t)
+		target = c.freeRate(c.t) * c.factor
 	default: // coasting: keep the tempo it had
 	}
 	c.base += (target - c.base) * (1 - math.Exp(-dt/glideSeconds))
@@ -228,23 +396,54 @@ func (c *Clock) Advance(t float64) State {
 		FreeWeight: c.freeWeight,
 		Bar:        (c.beat - c.barOrigin) / beatsPerBar,
 		PhaseError: c.phaseError,
+		Epoch:      c.epoch,
+		Factor:     c.factor,
+		Tapped:     c.tap != nil,
+		HalfBeat:   c.shift != 0,
 	}
 }
 
+// bpm and beatAt are the grid the clock follows: tapped, or the tracker's,
+// times the factor.
+func (c *Clock) bpm() float64 {
+	if c.tap != nil {
+		return c.tap.bpm * c.factor
+	}
+	return c.snap.BPM * c.factor
+}
+
+func (c *Clock) beatAt() float64 {
+	if c.tap != nil {
+		return c.tap.beatAt
+	}
+	if c.factor < 1 && c.odd && c.snap.BPM > 0 {
+		return c.snap.BeatAt - 60/c.snap.BPM
+	}
+	return c.snap.BeatAt
+}
+
 func (c *Clock) confident() bool {
-	return c.haveObservation && c.snap.Confident && c.snap.BPM > 0
+	return c.tap != nil || c.haveObservation && c.snap.Confident && c.snap.BPM > 0
 }
 
 func (c *Clock) updateMode() {
 	switch c.mode {
 	case Free:
-		if c.confident() && c.snap.At-c.confidentSince >= lockBars*beatsPerBar*60/c.snap.BPM {
+		// A tapped beat is deliberate: it locks straight away.
+		if c.tap != nil || c.confident() && c.snap.At-c.confidentSince >= lockBars*beatsPerBar*60/c.snap.BPM {
 			c.mode = Locked
-			// Count bars from the tracker's latest beat, in the clock's
-			// beats: where the clock will be on that beat once the phase
-			// error is made up.
 			err := c.errorFromGrid()
-			c.barOrigin = math.Round(c.beat + err - c.gridPhase())
+			if c.userOrigin {
+				// Keep the bars BeatOne set, snapped to the nearest beat.
+				c.barOrigin = math.Round(c.barOrigin + err)
+			} else {
+				// Count bars from the grid's latest beat, in the clock's
+				// beats: where the clock will be on that beat once the phase
+				// error is made up.
+				c.barOrigin = math.Round(c.beat + err - c.gridPhase())
+			}
+			c.userOrigin = false
+			c.epoch++
 		}
 	case Locked:
 		if !c.confident() {
@@ -264,7 +463,7 @@ func (c *Clock) updateMode() {
 // gridPhase is how far through a beat the tracker's grid is at the clock's
 // time, shifted early by the offset: 0 on a beat.
 func (c *Clock) gridPhase() float64 {
-	beats := (c.t + c.cfg.Offset - c.snap.BeatAt) * c.snap.BPM / 60
+	beats := (c.t+c.cfg.Offset-c.beatAt())*c.bpm()/60 + c.shift
 	return beats - math.Floor(beats)
 }
 

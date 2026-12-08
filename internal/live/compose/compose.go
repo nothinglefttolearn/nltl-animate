@@ -6,7 +6,8 @@
 // Each scene is drawn on its own: the Set's background, then its images
 // (bottom first), then the blur, then the text (after the blur, so it stays
 // sharp), then the rest of the grade. The scenes are then mixed, bottom
-// first, each over the ones below by its Mix.
+// first, each over the ones below by its Mix, and last the whole frame
+// fades toward the background by Blackout.
 package compose
 
 import (
@@ -44,6 +45,8 @@ type Scene struct {
 type Draw struct {
 	Background color.RGBA
 	Scenes     []Scene
+	// Blackout is how far the frame has faded to Background (0–1).
+	Blackout float64
 }
 
 // Players keeps a scene.Player for each scene start the director has on
@@ -60,30 +63,28 @@ func NewPlayers(s *set.Set) *Players {
 // Draw advances the scenes now on screen to the clock state s and says
 // what to draw on a w x h output.
 func (p *Players) Draw(now director.Now, s clock.State, w, h int) Draw {
-	d := Draw{Background: p.set.Background}
-	add := func(index, instance int, mix float64) {
-		pl, ok := p.players[instance]
+	d := Draw{Background: p.set.Background, Blackout: now.Blackout}
+	showing := map[int]bool{}
+	for i, sh := range now.Showing {
+		showing[sh.Instance] = true
+		pl, ok := p.players[sh.Instance]
 		if !ok {
-			pl = scene.NewPlayer(p.set.Scenes[index])
-			p.players[instance] = pl
+			pl = scene.NewPlayer(p.set.Scenes[sh.Scene])
+			p.players[sh.Instance] = pl
 		}
-		sc := Scene{Index: index, Frame: pl.Frame(s, w, h), Mix: mix, TextColor: p.set.Scenes[index].TextColor}
-		if now.TextInstance == instance {
+		pl.SetIntensity(now.Intensity)
+		sc := Scene{Index: sh.Scene, Frame: pl.Frame(s, w, h), Mix: sh.Mix, TextColor: p.set.Scenes[sh.Scene].TextColor}
+		if i == 0 {
+			sc.Mix = 1
+		}
+		if now.TextInstance == sh.Instance {
 			sc.TextAlpha = now.TextAlpha
 		}
 		d.Scenes = append(d.Scenes, sc)
 	}
-	if now.Previous >= 0 {
-		add(now.Previous, now.PreviousInstance, 1)
-	}
-	mix := 1.0
-	if now.Previous >= 0 {
-		mix = now.Mix
-	}
-	add(now.Scene, now.Instance, mix)
 	// Players for scenes no longer on screen are done.
 	for inst := range p.players {
-		if inst != now.Instance && (now.Previous < 0 || inst != now.PreviousInstance) {
+		if !showing[inst] {
 			delete(p.players, inst)
 		}
 	}
@@ -101,6 +102,11 @@ func Render(d Draw, a *assets.Assets, rng *rand.Rand) *image.RGBA {
 			continue
 		}
 		drawFaded(out, img, sc.Mix)
+	}
+	if d.Blackout > 0 {
+		bg := image.NewRGBA(out.Bounds())
+		draw.Draw(bg, bg.Bounds(), image.NewUniform(d.Background), image.Point{}, draw.Src)
+		drawFaded(out, bg, d.Blackout)
 	}
 	return out
 }

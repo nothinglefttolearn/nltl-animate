@@ -14,8 +14,8 @@ import (
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/scene"
 )
 
-// ErrQuit is returned by ebiten.RunGame when the window was closed or Q or
-// Escape pressed.
+// ErrQuit is returned by ebiten.RunGame when the window was closed, or by
+// NextFrame to quit.
 var ErrQuit = errors.New("quit")
 
 // Prepare makes the assets for a w x h output. It is slow (every image is
@@ -24,8 +24,10 @@ var ErrQuit = errors.New("quit")
 type Prepare func(w, h int) (*assets.Assets, error)
 
 // NextFrame gives the frame to draw on a w x h output once the assets are
-// ready, or ebiten.Termination to stop (the rehearsal's audio ended).
-type NextFrame func(w, h int) (compose.Draw, error)
+// ready, or ebiten.Termination to stop (the rehearsal's audio ended), or
+// ErrQuit. keys are the keys pressed in the window since the last frame, as
+// typed: characters, or "right" and "left" for the arrows.
+type NextFrame func(w, h int, keys []string) (compose.Draw, error)
 
 // Game draws a Set's frames (compose.Draw) as compose.Render does, with the
 // look's shaders.
@@ -45,6 +47,10 @@ type Game struct {
 	layer *ebiten.Image // a scene: background, images, blur, text
 	tmp   *ebiten.Image // between the blur passes
 	out   *ebiten.Image // a graded scene, before mixing over the one below
+	solid *ebiten.Image // one white pixel, for the blackout
+
+	keys  []string
+	chars []rune
 
 	draw  compose.Draw
 	have  bool
@@ -66,21 +72,40 @@ func NewGame(prepare Prepare, next NextFrame) (*Game, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Game{prepare: prepare, next: next, blur: blur, grade: grade}, nil
+	solid := ebiten.NewImage(1, 1)
+	solid.Fill(color.White)
+	return &Game{prepare: prepare, next: next, blur: blur, grade: grade, solid: solid}, nil
+}
+
+// typed is the keys pressed since the last tick: the arrows, and the
+// characters typed (so the keyboard's own layout decides where ] is).
+func (g *Game) typed() []string {
+	g.keys = g.keys[:0]
+	if inpututil.IsKeyJustPressed(ebiten.KeyArrowRight) {
+		g.keys = append(g.keys, "right")
+	}
+	if inpututil.IsKeyJustPressed(ebiten.KeyArrowLeft) {
+		g.keys = append(g.keys, "left")
+	}
+	g.chars = ebiten.AppendInputChars(g.chars[:0])
+	for _, r := range g.chars {
+		g.keys = append(g.keys, string(r))
+	}
+	return g.keys
 }
 
 func (g *Game) Update() error {
-	if ebiten.IsWindowBeingClosed() ||
-		inpututil.IsKeyJustPressed(ebiten.KeyQ) || inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
+	if ebiten.IsWindowBeingClosed() {
 		return ErrQuit
 	}
+	keys := g.typed()
 	if g.w == 0 {
 		return nil // no size yet
 	}
 	if !g.ready {
 		return g.load()
 	}
-	d, err := g.next(g.w, g.h)
+	d, err := g.next(g.w, g.h, keys)
 	if err != nil {
 		return err
 	}
@@ -155,6 +180,13 @@ func (g *Game) Draw(screen *ebiten.Image) {
 		op := &ebiten.DrawImageOptions{}
 		op.ColorScale.ScaleAlpha(float32(sc.Mix))
 		screen.DrawImage(g.out, op)
+	}
+	if a := float32(g.draw.Blackout); a > 0 {
+		bg := g.draw.Background
+		op := &ebiten.DrawImageOptions{}
+		op.GeoM.Scale(float64(g.w), float64(g.h))
+		op.ColorScale.Scale(float32(bg.R)/255*a, float32(bg.G)/255*a, float32(bg.B)/255*a, a)
+		screen.DrawImage(g.solid, op)
 	}
 }
 

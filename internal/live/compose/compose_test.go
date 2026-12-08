@@ -114,14 +114,14 @@ func TestPlayersFollowTheDirector(t *testing.T) {
 		st := clock.State{Beat: beat, Bar: beat / 4, Mode: clock.Locked}
 		now := d.At(st)
 		dr := p.Draw(now, st, 64, 36)
-		switch {
-		case now.Previous >= 0:
+		if len(now.Showing) > 1 {
 			sawFade = true
-			if len(dr.Scenes) != 2 || dr.Scenes[0].Index != now.Previous || dr.Scenes[1].Mix != now.Mix || dr.Scenes[0].Mix != 1 {
-				t.Fatalf("crossfade draw %+v for %+v", dr.Scenes, now)
-			}
-		default:
-			if len(dr.Scenes) != 1 || dr.Scenes[0].Index != now.Scene {
+		}
+		if len(dr.Scenes) != len(now.Showing) || dr.Scenes[0].Mix != 1 || dr.Scenes[len(dr.Scenes)-1].Index != now.Scene {
+			t.Fatalf("draw %+v for %+v", dr.Scenes, now)
+		}
+		for i := 1; i < len(dr.Scenes); i++ {
+			if dr.Scenes[i].Index != now.Showing[i].Scene || dr.Scenes[i].Mix != now.Showing[i].Mix {
 				t.Fatalf("draw %+v for %+v", dr.Scenes, now)
 			}
 		}
@@ -136,5 +136,58 @@ func TestPlayersFollowTheDirector(t *testing.T) {
 	}
 	if !sawFade || !sawText {
 		t.Errorf("crossfade seen %v, text seen %v", sawFade, sawText)
+	}
+}
+
+func TestRenderBlackout(t *testing.T) {
+	a := &assets.Assets{W: 64, H: 36, Images: [][]*image.RGBA{{flat(color.RGBA{200, 0, 0, 255})}}}
+	bg := color.RGBA{0, 60, 0, 255}
+	d := Draw{Background: bg, Scenes: []Scene{{Index: 0, Frame: plain(whole, 1, 1), Mix: 1}}, Blackout: 0.5}
+	if c := Render(d, a, nil).RGBAAt(30, 18); !near(c, 100, 30, 0) {
+		t.Errorf("half blacked out: %v", c)
+	}
+	d.Blackout = 1
+	if c := Render(d, a, nil).RGBAAt(30, 18); !near(c, 0, 60, 0) {
+		t.Errorf("blacked out: %v, want the background", c)
+	}
+}
+
+func TestPlayersTakeTheControls(t *testing.T) {
+	m, _ := motion.Get("nervous")
+	g, _ := grade.Get("muted")
+	sc := func(name string) set.Scene {
+		return set.Scene{Name: name, Layout: set.Single, Images: []string{"x"}, Motion: m, FreeMotion: m, Grade: g, HoldBeats: 4, Seed: 1, Bars: 100, CrossfadeBeats: 4}
+	}
+	s := &set.Set{PhraseBars: 1, End: set.Loop, Scenes: []set.Scene{sc("a"), sc("b"), sc("c")}}
+	d := director.New(s)
+	p := NewPlayers(s)
+	st := clock.State{Beat: 0, Mode: clock.Locked}
+	p.Draw(d.At(st), st, 64, 36)
+	// Next twice in quick succession: three scenes, three players.
+	d.Next()
+	st.Beat = 1
+	p.Draw(d.At(st), st, 64, 36)
+	d.Next()
+	st.Beat = 2
+	if dr := p.Draw(d.At(st), st, 64, 36); len(dr.Scenes) != 3 || len(p.players) != 3 {
+		t.Errorf("%d scenes drawn, %d players", len(dr.Scenes), len(p.players))
+	}
+	// Intensity 0: every scene stands still; a blackout reaches the Draw.
+	for range 10 {
+		d.Intensity(-1)
+	}
+	d.ToggleBlackout()
+	st.Beat = 6.5 // the last crossfade, from beat 2, is over
+	dr := p.Draw(d.At(st), st, 64, 36)
+	for _, ds := range dr.Scenes {
+		if q := ds.Frame.Layers[0].Quad; q != whole {
+			t.Errorf("scene %d moves at intensity 0: %+v", ds.Index, q)
+		}
+	}
+	if dr.Blackout != 1 {
+		t.Errorf("blackout %g", dr.Blackout)
+	}
+	if len(p.players) != 1 {
+		t.Errorf("%d players kept after the crossfades", len(p.players))
 	}
 }
