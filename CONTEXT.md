@@ -82,6 +82,10 @@ The clock briefly keeping the last tempo after the beat is lost, so a short brea
 The clock with no confident beat: it drifts around a loose tempo, so breathing stays alive but is not in time. The pulse fades out and image switches become dissolves.
 _Avoid_: Unlocked, ambient mode, morphing
 
+**Text**:
+The words of a set, often the DJ name. They're shown now and then over the whole set, as part of the picture (graded with it, moving with its breath), unless a scene turns them off.
+_Avoid_: Title, caption, logo, overlay, watermark
+
 **Hold**:
 Staying on the current scene until released, instead of moving on when its bars are up.
 
