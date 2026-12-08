@@ -1,0 +1,80 @@
+//kage:unit pixels
+
+// The grade, with the motion's pulse: look.ApplyYUV, which matches ffmpeg's
+// eq, vignette and noise filters, after the blur passes. In 8-bit-scale
+// BT.601 limited-range YUV, as ffmpeg works.
+
+package main
+
+// Size is the output's size in pixels.
+var Size vec2
+
+// Brightness, Contrast and Saturation are eq's. AdjustLuma and
+// AdjustChroma are 1 when eq changes that plane at all (ffmpeg leaves a
+// plane untouched when its settings are neutral, and otherwise rounds it
+// down around 127).
+var Brightness float
+var Contrast float
+var Saturation float
+var AdjustLuma float
+var AdjustChroma float
+
+// Vignette is the falloff angle in radians, 0 for none.
+var Vignette float
+
+// Grain is the width of the uniform noise per plane, in 8-bit levels; Seed
+// changes every frame.
+var Grain float
+var Seed float
+
+// hash is a pseudo-random number in [0, 1) for p ("hash without sine").
+func hash(p vec2) float {
+	p3 := fract(vec3(p.x, p.y, p.x) * 0.1031)
+	p3 += dot(p3, p3.yzx+33.33)
+	return fract((p3.x + p3.y) * p3.z)
+}
+
+func Fragment(dstPos vec4, srcPos vec2, color vec4) vec4 {
+	rgb := imageSrc0UnsafeAt(srcPos).rgb
+	y := 16 + dot(rgb, vec3(65.481, 128.553, 24.966))
+	u := 128 + dot(rgb, vec3(-37.797, -74.203, 112.0))
+	v := 128 + dot(rgb, vec3(112.0, -93.786, -18.214))
+
+	if AdjustLuma > 0 {
+		y = clamp(Contrast*(y-128)+126.5+255*Brightness, 0, 255)
+	}
+	if AdjustChroma > 0 {
+		u = clamp(Saturation*(u-128)+126.5, 0, 255)
+		v = clamp(Saturation*(v-128)+126.5, 0, 255)
+	}
+
+	if Vignette > 0 {
+		// ffmpeg's pixel x is dstPos.x - 0.5; the center is at floor(w/2).
+		p := dstPos.xy - 0.5 - floor(Size/2)
+		d := length(p) / length(Size/2)
+		f := 0.0
+		if d <= 1 {
+			c := cos(Vignette * d)
+			f = c * c * c * c
+		}
+		y = clamp(f*y, 0, 255)
+		u = clamp(f*(u-127)+127, 0, 255)
+		v = clamp(f*(v-127)+127, 0, 255)
+	}
+
+	if Grain >= 1 {
+		q := dstPos.xy + Seed*vec2(17, 31)
+		half := floor(Grain / 2)
+		y = clamp(y+floor(hash(q)*Grain)-half, 0, 255)
+		u = clamp(u+floor(hash(q+vec2(1013, 0))*Grain)-half, 0, 255)
+		v = clamp(v+floor(hash(q+vec2(0, 2027))*Grain)-half, 0, 255)
+	}
+
+	y -= 16
+	u -= 128
+	v -= 128
+	r := 1.164383*y + 1.596027*v
+	g := 1.164383*y - 0.391762*u - 0.812968*v
+	b := 1.164383*y + 2.017232*u
+	return vec4(clamp(vec3(r, g, b)/255, 0, 1), 1)
+}

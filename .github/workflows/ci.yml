@@ -40,6 +40,8 @@ jobs:
         run: mise run mod:verify
       - name: Lint
         run: mise run lint
+      - name: Lint for macOS
+        run: mise run lint:darwin
       - name: Test
         run: mise run test
       - name: Scan for vulnerabilities
@@ -48,8 +50,9 @@ jobs:
         run: mise run build
 
   integration:
-    # Renders a short clip of every layout with a real ffmpeg (Ubuntu's is
-    # 6.x; the grid layout needs >= 5.1).
+    # With a real ffmpeg (Ubuntu's is 6.x; the grid layout needs >= 5.1):
+    # renders a short clip of every layout, follows a recording with
+    # nltl-live track, and checks nltl-live's look against ffmpeg's filters.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -60,17 +63,22 @@ jobs:
         with:
           install_args: go
           cache: true
-      - name: Render every layout with ffmpeg
+      - name: Integration tests with ffmpeg
         run: mise run test:integration
 
   build:
-    # Cross-compile check: the tool is used on macOS, so make sure it builds there too.
+    # Cross-compile check: the tools are used on macOS, so make sure they build
+    # there too. nltl-live's window and audio are macOS-only, and Ebitengine
+    # needs no cgo there, so this builds them; running them is checked by hand
+    # on a Mac (macOS runners queue too long).
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       matrix:
-        goos: [linux, darwin, windows]
-        goarch: [amd64, arm64]
+        # Apple Silicon Macs, where the tools are used, and ARM Linux.
+        include:
+          - { goos: darwin, goarch: arm64 }
+          - { goos: linux, goarch: arm64 }
     steps:
       - uses: actions/checkout@v5
       - uses: jdx/mise-action@v3
@@ -78,7 +86,7 @@ jobs:
           install_args: go
           cache: true
       - name: Build for ${{ matrix.goos }}/${{ matrix.goarch }}
-        run: go build -trimpath ./cmd/nltl-animate/
+        run: go build -trimpath ./cmd/nltl-animate/ ./cmd/nltl-live/
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}

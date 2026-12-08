@@ -27,6 +27,11 @@ run = "golangci-lint fmt --diff"
 description = "Run golangci-lint (includes go vet)"
 run = "golangci-lint run"
 
+[tasks."lint:darwin"]
+description = "Run golangci-lint as on macOS, which also checks nltl-live's macOS-only files"
+env = { GOOS = "darwin" }
+run = "golangci-lint run"
+
 [tasks.test]
 description = "Run tests with the race detector and coverage"
 # The race detector requires cgo.
@@ -34,8 +39,8 @@ env = { CGO_ENABLED = "1" }
 run = "go test -race -shuffle=on -covermode=atomic -coverprofile=coverage.out ./..."
 
 [tasks."test:integration"]
-description = "Render a short clip of every layout with the real ffmpeg on PATH"
-run = "go test -tags integration -run Integration -count=1 -v ./cmd/..."
+description = "Tests with the real ffmpeg on PATH: render every layout, follow a recording, calibrate nltl-live's look"
+run = "go test -tags integration -run Integration -count=1 -v ./..."
 
 [tasks.bench]
 description = "Run benchmarks"
@@ -60,4 +65,4 @@ run = "go mod verify"
 [tasks.ci]
 description = "Run every check CI runs"
 # .github/workflows/ci.yml runs these as separate steps; keep the two in sync.
-depends = ["fmt:check", "tidy:check", "mod:verify", "lint", "test", "vuln", "build"]
+depends = ["fmt:check", "tidy:check", "mod:verify", "lint", "lint:darwin", "test", "vuln", "build"]

@@ -118,6 +118,50 @@ func TestStreamMonoError(t *testing.T) {
 	assertErrContains(t, err, "ffmpeg failed", "No such file")
 }
 
+func TestPCMReader(t *testing.T) {
+	argsFile := filepath.Join(t.TempDir(), "args")
+	fakeTool(t, "ffmpeg", `printf '%s\n' "$@" > `+argsFile+"\n"+`printf 'abcd'`+"\n")
+	r, err := PCMReader("a.mp3", 44100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(r)
+	if err != nil || string(got) != "abcd" {
+		t.Errorf("read %q, %v", got, err)
+	}
+	if err := r.Close(); err != nil {
+		t.Error(err)
+	}
+	raw, _ := os.ReadFile(argsFile)
+	if args := strings.Join(strings.Fields(string(raw)), " "); !strings.Contains(args, "-i a.mp3 -vn -ac 2 -ar 44100 -f s16le pipe:1") {
+		t.Errorf("args = %s", args)
+	}
+}
+
+func TestPCMReaderError(t *testing.T) {
+	fakeTool(t, "ffmpeg", "echo 'a.mp3: Invalid data' >&2\nexit 1\n")
+	r, err := PCMReader("a.mp3", 44100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = io.ReadAll(r)
+	assertErrContains(t, err, "ffmpeg failed", "Invalid data")
+	_ = r.Close()
+}
+
+func TestPCMReaderCloseStopsFFmpeg(t *testing.T) {
+	fakeTool(t, "ffmpeg", "exec sleep 10\n")
+	r, err := PCMReader("a.mp3", 44100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_ = r.Close()
+	if time.Since(start) > 3*time.Second {
+		t.Error("Close didn't stop ffmpeg")
+	}
+}
+
 func TestRenderSuccessAndArgs(t *testing.T) {
 	argsFile := filepath.Join(t.TempDir(), "args")
 	fakeTool(t, "ffmpeg", `printf '%s\n' "$@" > `+argsFile+"\n")

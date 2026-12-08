@@ -45,6 +45,6 @@ clock follow a recording. See docs/live.md for the plan.`,
 		Version:       buildVersion(),
 		SilenceErrors: false,
 	}
-	root.AddCommand(trackCmd())
+	root.AddCommand(trackCmd(), playCmd())
 	return root
 }

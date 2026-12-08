@@ -13,6 +13,7 @@ import (
 	"github.com/nothinglefttolearn/nltl-animate/internal/ffmpeg"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/beat"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/clock"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/follow"
 )
 
 // frameRate is how often the clock is advanced, as the live tool's display
@@ -98,45 +99,25 @@ func parseBPMRange(s string) (beat.Config, error) {
 // clock frameRate times a second of audio, and writes the timeline and a
 // summary (or CSV) to w.
 func track(w io.Writer, feed func(func([]float32) error) error, cfg beat.Config, cc clock.Config, every float64, csv bool) error {
-	tr, err := beat.New(cfg)
-	if err != nil {
-		return err
-	}
-	clk, err := clock.New(cc)
+	f, err := follow.New(cfg, cc)
 	if err != nil {
 		return err
 	}
 	t := &timeline{w: w, csv: csv, every: every}
 	t.header()
 
-	var pending []float32
-	heard := 0 // samples given to the tracker
 	frame := 0
 	err = feed(func(samples []float32) error {
-		pending = append(pending, samples...)
-		for {
-			// Give the tracker the audio up to this frame, then advance the
-			// clock to it, as the display would.
-			upTo := (frame*beat.SampleRate + frameRate - 1) / frameRate
-			need := upTo - heard
-			if need > len(pending) {
-				break
-			}
-			for _, s := range tr.Write(pending[:need]) {
-				clk.Observe(s)
-				t.snap = s
-			}
-			pending = pending[need:]
-			heard = upTo
-			t.add(clk.Advance(float64(frame) / frameRate))
+		f.Feed(samples)
+		// Advance the clock a frame at a time, as the display would, as long
+		// as the audio up to that frame has arrived.
+		for f.Missing(float64(frame)/frameRate) == 0 {
+			s := f.At(float64(frame) / frameRate)
+			t.snap = f.Snapshot()
+			t.add(s)
 			frame++
 		}
-		if t.err != nil {
-			return t.err // e.g. piped into head, which has closed
-		}
-		// Keep what's left at the front, so pending stays short.
-		pending = append(pending[:0:0], pending...)
-		return nil
+		return t.err // e.g. piped into head, which has closed
 	})
 	if err != nil {
 		return err
