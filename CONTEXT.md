@@ -55,3 +55,42 @@ _Avoid_: Custom preset
 **Grade**:
 A named setting for the fixed color and texture treatment applied over a layout: contrast, saturation, softness, vignette, grain. Nothing in a grade follows the beat. Chosen independently of the motion; built-in or custom.
 _Avoid_: Preset, look, style, filter
+
+### Live
+
+Terms for `nltl-live`, the live tool (proposed; see [docs/live.md](docs/live.md)).
+
+**Set**:
+What is prepared for one gig: an ordered list of scenes plus settings for the whole set, such as the tempo range and the crossfade length. One YAML file.
+_Avoid_: Playlist, show, setlist
+
+**Scene**:
+One entry in a set: a layout with its images, a grade, a motion, the layout's settings and how many bars it plays. What one nltl-animate command describes, plus a length. A scene is not a layout: it *has* one.
+_Avoid_: Cue, clip, look, preset
+
+**Clock**:
+The one source of time in the live tool, counting in beats. Everything that moves runs from it. Its beat position never jumps.
+_Avoid_: Timer, transport
+
+**Locked**:
+The clock following the tempo and beat grid found in the audio.
+
+**Coasting**:
+The clock briefly keeping the last tempo after the beat is lost, so a short break changes nothing.
+
+**Free**:
+The clock with no confident beat: it drifts around a loose tempo, so breathing stays alive but is not in time. The pulse fades out and image switches become dissolves.
+_Avoid_: Unlocked, ambient mode, morphing
+
+**Text**:
+The words of a set, often the DJ name. They're shown now and then over the whole set, as part of the picture (graded with it, moving with its breath), unless a scene turns them off.
+_Avoid_: Title, caption, logo, overlay, watermark
+
+**Hold**:
+Staying on the current scene until released, instead of moving on when its bars are up.
+
+**Blackout**:
+Fading the whole output to the background and back, on demand.
+
+**Intensity**:
+A live control scaling every motion strength at once (100% = as designed). It never changes the grade.

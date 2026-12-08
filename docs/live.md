@@ -1,0 +1,350 @@
+# nltl-live: design and plan
+
+Status: **proposed**, nothing built yet. This is the plan for a second tool in this repo, `nltl-live`. It plays the same layouts, grades and motions as nltl-animate in real time, following the music coming out of a DJ mixer, so a DJ set can have visuals while the music stays improvised.
+
+Decisions with lasting consequences are in [ADR 0003](adr/0003-live-renders-on-the-gpu.md) (a GPU renderer instead of ffmpeg) and [ADR 0004](adr/0004-one-clock-locked-and-free.md) (one clock with locked and free time). New terms are in [CONTEXT.md](../CONTEXT.md) under _Live_.
+
+- [Goals and non-goals](#goals-and-non-goals)
+- [The setup at a gig](#the-setup-at-a-gig)
+- [Concepts](#concepts)
+- [The Set file](#the-set-file)
+- [Commands](#commands)
+- [Architecture](#architecture)
+- [The beat tracker](#the-beat-tracker)
+- [The clock](#the-clock)
+- [Rendering](#rendering)
+- [Scenes over time](#scenes-over-time)
+- [Controls and status](#controls-and-status)
+- [Reliability](#reliability)
+- [Testing](#testing)
+- [Plan](#plan)
+- [Risks and open questions](#risks-and-open-questions)
+
+## Goals and non-goals
+
+Goals:
+
+- **Looks the same as nltl-animate.** A grade or motion means the same thing, with the same dials and numbers, in both tools. Custom grades and motions from `nltl.yaml` work in both, so a look tuned offline plays live unchanged.
+- **Runs itself.** The DJ's hands are on the decks. Once started, it follows the music and works through a prepared Set with no input. Every control is optional.
+- **Breathes with the tempo.** Slow, tempo-locked breath, shake and pulse matter more than hitting each kick. When there is no beat, it keeps moving, just not in time.
+- **Never stops showing something.** No black screen, frozen frame or macOS desktop on the projector, whatever happens to the audio, the tracker or the process.
+
+Non-goals (for v1; some are later phases):
+
+- Getting the tempo from the DJ gear (Ableton Link, MIDI clock, Pro DJ Link). Audio only.
+- Visuals driven by energy (`react`) or by musical events (a scene changing when a drop lands).
+- Train and grid layouts (grid in v1.1, train in v2).
+- Output to other video software (Syphon, NDI), recording the output, and more than one output.
+- Editing scenes during a gig. Sets are prepared ahead of time; hot reload only works when rehearsing.
+
+## The setup at a gig
+
+```
+ DJ laptop / decks ──► mixer ──► PA
+                         │ booth or record out (line)
+                         ▼
+             audio interface (USB)
+                         │
+                         ▼
+     visuals Mac (Apple Silicon) ──HDMI──► projector (16:9, fullscreen)
+       laptop screen: terminal status
+       laptop keyboard (later a small USB MIDI controller): controls
+```
+
+The visuals Mac is a separate machine and shares nothing with the DJ laptop except the audio coming out of the mixer.
+
+## Concepts
+
+The existing terms (**layout**, **grade**, **motion** and their parts) keep their meaning. nltl-live adds:
+
+- **Set**: what is prepared for a gig. It's one YAML file: an ordered list of scenes plus settings for the whole Set (tempo range, crossfade length, phrase length).
+- **Scene**: one entry in a Set. It has a layout, its images, a grade, a motion, the layout's own settings, and how long it plays, in bars. A Scene is exactly what one nltl-animate command describes, plus a length.
+- **Clock**: the one source of time for everything that moves. It counts in beats and is either **locked** (following the tracked tempo) or **free** (no confident beat; it drifts at a loose tempo of its own).
+- **Text**: the Set's words, often the DJ name. They're shown now and then over the whole Set, as part of the picture. Each scene can turn them off.
+- **Hold**, **blackout** and **intensity** are live controls (see [Controls](#controls-and-status)).
+
+## The Set file
+
+A sketch. The exact keys get settled while building it.
+
+```yaml
+# gig-2027-01.yaml
+config: nltl.yaml          # custom grades and motions: the same file nltl-animate reads
+bpm_range: [125, 145]      # tracked tempos are folded into this range
+phrase_bars: 16            # scenes change on phrase boundaries
+crossfade_beats: 8         # default crossfade between scenes
+free_bpm: 100              # the loose tempo free time drifts around
+wander: 25                 # how far it drifts, ±%
+offset_ms: 40              # show beats this much earlier, for audio and projector latency
+background: "#000000"      # behind contained images and transparent layers
+end: loop                  # after the last scene: loop | shuffle | hold
+text:                      # leave out for no text
+  words: NOTHING LEFT TO LEARN
+  every_bars: 64           # shown every 64 bars (default)...
+  bars: 4                  # ...for 4 bars (default)
+  color: art.primary       # an nltl-values color token (default art.primary)
+
+scenes:
+  - name: opening
+    layout: single
+    images: [images/cover.jpg]
+    grade: muted
+    motion: gentle
+    text: false               # no text over this scene (default: true)
+    bars: 64
+
+  - name: notebook
+    layout: single
+    images: [images/notebook/*.jpg]   # globs allowed, as on the command line
+    hold_beats: 8                      # switch images every 8 beats
+    grade: mono
+    motion: shifting
+    seed: 7
+    bars: 32
+
+  - name: cutouts
+    layout: layers
+    images: [cutouts/a.png, cutouts/b.png, cutouts/c.png]
+    spread: 1
+    grade: dream
+    motion: slow-breath       # a custom motion from nltl.yaml
+    free_motion: drift        # used in free time (default: the scene's motion with no pulse)
+    fit: contain              # contain | cover (default)
+    text_color: art.canvas    # this scene's text color, where art.primary doesn't read well
+    crossfade_beats: 16
+    bars: 64
+```
+
+Notes:
+
+- Paths are relative to the Set file.
+- Everything a Scene names (grades, motions, layouts) resolves the way nltl-animate's flags do: custom ones from `config` first, then the built-ins.
+- `fit` matters because the output is 16:9 while artwork is often square. `cover` crops the image to fill the frame. `contain` shows all of it, on `background`. The breath's crop-in still keeps the image's own edges out of view.
+- Colors for the text are nltl-values token names, never hex codes, following that repo's "no local copies" rule. nltl-live pins nltl-values in `go.mod` and resolves the names with its Go package.
+- Unknown keys and out-of-range values are rejected when loading, as in `nltl.yaml`.
+
+## Commands
+
+```
+nltl-live check  <set.yaml>                       # validate a Set: files, names, dials. No window.
+nltl-live play   <set.yaml> [--input NAME] [--display N]   # a gig: fullscreen, live audio, auto-restart
+nltl-live play   <set.yaml> --audio mix.wav       # rehearsal: windowed, plays the file, hot reload
+nltl-live track  <audio>                          # the tracker's view of a recording, for tuning
+nltl-live devices                                 # list audio inputs and displays
+```
+
+`check` runs at the start of `play` too, before anything opens. `--resume` (used by the restarter; see [Reliability](#reliability)) starts at the scene saved in the state file.
+
+## Architecture
+
+One module and one repo. `cmd/nltl-live` is a second binary beside `cmd/nltl-animate`.
+
+```
+cmd/nltl-live/            CLI (Cobra): check, play, track, devices; the restarter
+internal/live/
+  set/                    Set file: load, resolve names (through internal/config), validate
+  beat/                   streaming beat tracker: PCM in, tempo + grid phase + confidence out
+  clock/                  the beat clock: locked / coasting / free, oscillators
+  scene/                  what each scene shows at a moment: layers of textures + uniforms
+  director/               moves through the Set: timing, phrases, crossfades, hold, actions
+  control/                actions; keyboard and (later) MIDI mappings
+  status/                 Bubble Tea terminal status
+  screen/      (darwin)   Ebitengine game: window, shaders, drawing scene output
+  audioin/     (darwin)   live audio capture (malgo / miniaudio, cgo) and file playback
+  state/                  the resume file
+```
+
+Shared with nltl-animate (already there):
+
+- `internal/grade`, `internal/motion`: the dial structs, built-ins, `Get`, `Names`, `Validate`, `Summary`.
+- `internal/config`: custom grades and motions with `extends`.
+- `internal/frames`: decoding and cover-cropping images.
+- `internal/tempo`: the onset envelope and beat-grid scoring, after the refactor below.
+
+### Refactors in the shared packages (step M0)
+
+nltl-animate's behavior and output must not change. Its tests show that.
+
+1. **Motion as a function of oscillator phase, not frames.** Today `PoseAt(frame, w, h, bpm, phase)` and `PulseExpr(bpm)` assume a fixed tempo and 30 fps. Add `motion.Turns` (how far each of the breath, shake X, shake Y and pulse cycles has gone round), `Periods` (each cycle's length in beats), `TurnsAt(beat, phase)`, `PoseFromTurns(turns, w, h)` and `PulseFromTurn(turn)`, and rebuild `PoseAt` on them. The live clock runs its own oscillators (see [The clock](#the-clock)) and calls the same functions, so the shapes, strengths and the `baseZoom` crop-in can't drift apart between the tools.
+2. **A streaming onset envelope, in two steps.** The envelope itself can't stream sample by sample: its detrending looks 0.2 s ahead and scales by the mean of the stretch. So the expensive part streams. `OnsetDetector.Write` takes samples in blocks of any size and returns per-band spectral flux (`BandFlux`). `Envelope` then evens out a stretch of it. `tempo.Detect` passes the whole track, and the live tracker passes a recent window. `ClearBeat`, `PhaseScore`, `BestPhaseScore` and `EnvelopeRate` are exported for `internal/live/beat`.
+
+The ffmpeg translation (`MoveFilter`, `PulseExpr`, `Grade.Filter`) stays where it is. It's only strings, and nothing in `internal/live` calls it. The rule "each package translates its dials into ffmpeg values; nothing outside them knows the ffmpeg units" gets a twin: only `internal/live/screen` knows shader units.
+
+### Threads
+
+- **Main thread:** Ebitengine (`ebiten.RunGame` has to run there). `Update` runs at 60 ticks/s and asks the director and clock for this moment. `Draw` renders.
+- **Audio callback (miniaudio):** copies samples into a lock-free ring buffer and returns. It never blocks or allocates.
+- **Tracker goroutine:** drains the ring and updates the onset envelope. Every 0.5 s it re-estimates the tempo and phase, then publishes a snapshot (atomic pointer).
+- **Status goroutine:** Bubble Tea, redrawn ~10 times a second from snapshots.
+
+Actions from the keyboard (terminal or window), and later MIDI, go into one channel that the director drains in `Update`.
+
+### cgo and CI
+
+- Ebitengine needs no cgo on macOS. malgo does. To keep everything else pure Go, testable on Ubuntu, and inside the existing `CGO_ENABLED=0` setup, only `internal/live/screen`, `internal/live/audioin` and the file wiring them into `cmd/nltl-live` are `//go:build darwin`. Everything else (tracker, clock, director, set, scene) is plain Go, with tests in the normal `mise run test`.
+- New mise task `build:live` (with `CGO_ENABLED=1`), and a new CI job on `macos-latest` that builds `nltl-live` and runs the darwin-only tests.
+- The cross-compile matrix keeps building only `./cmd/nltl-animate`.
+
+## The beat tracker
+
+`internal/live/beat`: a streaming Go port of `internal/tempo`.
+
+1. **Input.** Capture at the device rate (44.1 or 48 kHz), sum to mono, low-pass and decimate to `tempo.SampleRate` (11025 Hz).
+2. **Onset envelope.** The same spectral flux as today (512-sample FFT, 128-sample hop, ~86 Hz envelope), streamed by `tempo.OnsetDetector`. Keep the last ~12 s of band flux, and compute `tempo.Envelope` over it for each estimate.
+3. **Tempo, every 0.5 s.** Autocorrelation over the window, as in `coarseTempo`, but every candidate is folded into `bpm_range` before scoring (×2 or ÷2 until it fits). With 125–145, every tempo has exactly one image in range, so half/double-time errors mostly go away. Refine to 0.1 BPM by grid fit (`fineTempo`'s method, not limited to whole numbers).
+4. **Confidence.** `ClearBeat`'s contrast ratio over the window: on-grid onsets against a random grid phase. Steady beats score 5–10, noise and drones about 1.2, and the threshold today is 2.
+5. **Phase.** The grid offset that best fits the last ~8 s (`bestPhaseScore`), expressed as "the beat nearest now lands at time t".
+6. **Smoothing.** Publish a new tempo only once estimates agree (median of the last 4 within ±1 BPM). Real tempo changes during a mix are slow (pitch faders), so lag is fine, but jitter is not.
+
+Output: `Snapshot{BPM, BeatTime, Confidence, Energy, At}`. `Energy` (RMS and kick-band level) is measured from day one and shown in the status. Nothing uses it until `react` exists.
+
+**The downbeat isn't known.** Audio alone gives beats, not which beat is bar 1. Bars are counted from the moment the clock locks, and the "beat 1 is now" action corrects them. Since phrase alignment only decides *when* a scene changes and the crossfades are long, being off by a bar or two is tolerable. Detecting phrases from energy changes is a later improvement.
+
+## The clock
+
+`internal/live/clock` turns tracker snapshots into a smooth position in beats. See [ADR 0004](adr/0004-one-clock-locked-and-free.md) for why it works this way.
+
+State: `beat` (float, only ever increasing), `rate` (beats per second), and a mode.
+
+```
+                 confident ≥ 2 bars                 not confident
+        FREE ───────────────────────► LOCKED ──────────────────────► COASTING
+          ▲                              ▲                              │
+          │                              └──── confident again ─────────┤
+          └──────────────── not confident for 4 bars ───────────────────┘
+```
+
+- **Locked:** the rate aims for `BPM/60`, plus a correction that pulls the clock's phase toward the tracker's grid. The error is wrapped to ±½ beat, so it converges over ~4 beats and the correction is capped at ±8%. `offset_ms` shifts the target grid earlier to make up for the audio interface's and the projector's latency.
+- **Coasting:** keeps the last rate and makes no phase corrections. A 1–2 bar break doesn't change the feel.
+- **Free:** the target rate is `free_bpm/60 × (1 + wander × n(t))`, where `n` is smooth noise in [-1, 1] changing over ~10–20 s. Breaths stretch and quicken.
+- **Handovers glide.** On any mode change only the target rate moves. The actual rate follows with a 2–4 s smoothing time, so **the beat position never jumps**. Free → locked also eases the phase onto the grid over a few beats, as in locked.
+- **Free weight** `f` ∈ [0, 1] fades between 0 (locked) and 1 (free) over ~2 s. Scenes use it to blend from `motion` to `free_motion` and to fade the pulse out.
+- **At start:** free, until the tracker has been confident for 2 bars. There is no starting tempo to guess.
+
+**Oscillators.** Breath, shake and pulse each integrate their own turn: `turn += Δbeat / period_beats`. Changing a period (a scene change, a blend to `free_motion`, intensity) then only changes how fast the turn advances, never where it is, so nothing jumps. Without this, `sin(2π·beat/breath_beats)` would lurch whenever `breath_beats` changed. The turns go into `motion.PoseFromTurns` and `motion.PulseFromTurn`, as in nltl-animate. Each layer in layers adds its `LayerPhase` to the turns.
+
+Manual actions act on the clock too:
+
+- **×2 and ÷2** double or halve the published tempo until the tracker's estimate moves away from it.
+- **Tap** sets the tempo from 4 or more taps.
+- **"Beat 1 is now"** snaps the bar count, and also the phase when the tracker isn't confident.
+
+## Rendering
+
+`internal/live/screen`: Ebitengine, Kage shaders, on Metal.
+
+- **Output size:** the display's native resolution (normally 1920×1080 at 60 Hz), fullscreen on the chosen display (`ebiten.SetMonitor`). Rehearsal is windowed at 1280×720.
+- **Pipeline per frame:**
+  1. **Layout pass:** draw each visible image as a textured quad into an offscreen buffer the size of the output. Each quad's transform comes from its pose (zoom, x, y, as in `Layers.RenderFrame`) and is multiplied by its shade gain. `fit` applies before the pose.
+  2. **Grade pass:** a separable Gaussian blur, done in two passes. Its sigma is defined at 1080 px and scaled by the output height, so a grade looks the same at every size.
+  3. **Text pass** (only while the text shows): draw the text into the same buffer, after the blur, so it stays sharp under soft grades like `dream`. It still goes through the next pass, so it gets the scene's contrast, saturation, pulse, vignette and grain, and reads as part of the picture.
+  4. **Grade pass:** then one shader with the pulse brightness, contrast, saturation, vignette and grain. Grain gets a new seed every frame.
+  5. **Crossfade:** during a scene change, both scenes render to their own buffers and a final pass mixes them. During blackout it fades to `background`.
+  6. **Intensity** scales the motion strengths before poses are computed. It does not touch the grade.
+- **Matching ffmpeg.** `eq` works in YUV, `vignette` has its own falloff curve, and `noise` its own distribution. The shader reproduces the formulas, and a calibration test (see [Testing](#testing)) compares a still frame from each tool. The goal is "the same look", not identical pixels.
+- **Budget:** 16.7 ms per frame. Layers with a few full-frame quads, two blur passes and one grade pass are a small load for an M-series GPU. Twice that during a crossfade is still fine.
+- **Text look:** centered, sized so its longest line spans about half the frame's width (but no more than a quarter of its height), in nltl-values `sans`. The words show exactly as written, and line breaks in `words` are kept. A soft dark glow sits behind the letters (a blurred copy at ~40% opacity) so it reads over light and busy images. There's no box or panel behind it. It follows the scene's breath, with half the shake, so it's alive but readable. The text and glow are drawn into a texture once, when the words, size or color change. Each frame then just draws one quad.
+- **Font:** the `sans` token is a list of font names (Helvetica Neue first), not files. nltl-live takes the first name in the list found in `/System/Library/Fonts`, `/Library/Fonts` or `~/Library/Fonts`, and loads it with Ebitengine's `text/v2` (`.ttc` collections included). `check` fails if none is installed.
+- **Images** are decoded and fitted to the output size at startup (`internal/frames`). Each is ~8 MB at 1080p, so a Set of 100 images is ~800 MB of RAM. Textures for the current and next scene are on the GPU, and others are uploaded during the scene before they're needed.
+
+## Scenes over time
+
+`internal/live/director` decides what is on screen.
+
+- **Length:** a scene plays at least `bars` bars by the clock, then ends on the next phrase boundary (a multiple of `phrase_bars`, counted from the bar origin). In free time there are no phrases, so it ends after `bars` bars of the free clock.
+- **Change:** the next scene crossfades in over the incoming scene's `crossfade_beats` (else the Set's). The crossfade starts at the boundary.
+- **Image switching** in single works as in nltl-animate (every `hold_beats` beats, shuffled by `seed`, with each appearance getting its own shade gain). It cuts in locked time and dissolves over about 1 beat in free time.
+- **End of the list:** `loop`, `shuffle` (a new order each time round, never repeating the last scene first) or `hold` (stay on the last scene).
+- **Text:** shows every `every_bars` bars, counted over the whole Set from the bar origin, so in locked time it lands on phrase boundaries. In free time it keeps the same rhythm on the free clock. It fades in and out over 1 beat within its `bars`. If it's due while the scene has `text: false`, or during a crossfade or blackout, it skips that turn and waits for the next. It is never shown late. A scene change while it shows takes the text out with the outgoing scene. The `text` action shows it right away, even on a `text: false` scene, since pressing the key is a deliberate choice.
+- **Hold** stops the countdown. The current scene loops until hold is released, and then ends at the next phrase boundary.
+
+## Controls and status
+
+Controls are named actions, and keyboard and MIDI mappings both trigger the same ones.
+
+| Action | Key (proposal) | What it does |
+|---|---|---|
+| `next` / `previous` | → / ← | Start the crossfade to the next or previous scene now |
+| `hold` | H | Toggle hold |
+| `blackout` | B | Toggle a 2-beat fade to `background` and back |
+| `tempo_double` / `tempo_half` | ] / [ | Fix a half or double tempo |
+| `tap` | T | Tap tempo |
+| `beat_one` | 1 | "Beat 1 is now" |
+| `text` | N | Show the text now, for its usual `bars` |
+| `intensity_up` / `intensity_down` | = / - | Intensity 0–150% in steps of 10 (100 = as designed) |
+| `quit` | Q twice within 2 s | Quit (after one press the status shows "press Q again") |
+
+The keys work whether the terminal or the visuals window has focus. MIDI (v1.1) adds a `midi:` mapping in the Set or a separate file: note or CC → action, with a CC able to set intensity directly.
+
+**The terminal status** (Bubble Tea, in the terminal that started `play`):
+
+```
+ nltl-live · gig-2027-01.yaml                                   21:47:03
+ ───────────────────────────────────────────────────────────────────────
+ SCENE  3/9  cutouts          layers · dream · slow-breath
+        next: notebook        in 13 bars (phrase at bar 64)     HOLD off
+ CLOCK  LOCKED  132.0 BPM     confidence 6.1 ████████░░        bar 51.3
+ AUDIO  Scarlett 2i2 in 1+2   level ▆▆▅▆▇▆▅  energy ▃▅▇▇▅▃
+ LOOK   intensity 100%        blackout off      text at bar 128
+ ───────────────────────────────────────────────────────────────────────
+ ←/→ scene  H hold  B blackout  [/] tempo ÷2/×2  T tap  1 beat one  N text  -/= intensity
+```
+
+The clock line turns amber when coasting, shows "FREE · drifting around 100" in free time, and turns red when the audio input is lost.
+
+## Reliability
+
+- **Before going live:** `check` runs first. Every image is decoded, every name resolves, and every dial is in range. Any error stops the launch before the window opens.
+- **No beat or no audio:** the clock coasts and then goes free, and the visuals keep moving. A lost input device is retried every 2 s.
+- **Sleep:** `play` runs `caffeinate -dis -w <pid>` alongside itself, so the Mac and the display stay awake for as long as it runs.
+- **Crashes:** `play` in gig mode is a small supervisor. It starts the actual player as a child process. On an abnormal exit, it starts it again with `--resume` within ~2 s. The child writes `state.json` (Set path, scene index, hold, intensity, last tempo) to `~/Library/Application Support/nltl-live/` at every scene change and action. After 5 crashes in a minute it stops restarting and says so.
+- **Between restarts** the projector shows the macOS desktop of that display for about 2 s. The gig checklist sets that display's wallpaper to black and turns off the Dock and menu bar on it.
+- **Panics** in `Update` and `Draw` are logged with the scene and clock state to `~/Library/Logs/nltl-live/` before exiting, so a crash at a gig can be reproduced at home.
+
+### Gig checklist (goes into the guide once built)
+
+1. Projector display: black wallpaper, mirroring off, the Mac's display arrangement saved.
+2. Notifications: Do Not Disturb on.
+3. `nltl-live devices`: the interface and the display are where you expect.
+4. `nltl-live check set.yaml`.
+5. During soundcheck, watch the confidence, and adjust the input gain so the level sits in the middle.
+
+## Testing
+
+As in the rest of the repo: unit tests on the pure parts, fakes at the edges, and a small set of real-media tests.
+
+- **Tracker fixtures:** a handful of recorded DJ mixes (in 125–145, with breakdowns, ambient intros, long blends and one tempo change), each with a hand-checked beat log: a list of beat times. Tests assert that the tracked BPM is within ±0.5, that the phase error stays under 40 ms while locked, how many seconds it takes to lock, and that it reports no confidence in breakdowns. The fixtures are large, so they live outside git (fetched by a mise task, like the integration test's ffmpeg), and a short synthetic click track covers the basics in `mise run test`.
+- **Clock:** golden tests that feed a scripted sequence of snapshots (confident 130 → silence → confident 134 → ×2 action) and check that `beat` is continuous and only ever increases, that rate changes stay within the glide limits, and that the mode changes happen at the right bars.
+- **Oscillators:** changing a period mid-cycle produces no jump in pose or pulse.
+- **Director:** scene changes on phrase boundaries, hold, next and previous during a crossfade, loop and shuffle, resuming from `state.json`. Text timing: every `every_bars` over scene changes, skipped turns (`text: false`, crossfade, blackout), never late, and the `text` action.
+- **Set:** loading, `extends` resolution through the shared config, color token names, and every error message.
+- **Font:** finding the first installed font from a stack, using a temporary font directory with a fixture font, and the error when none is found.
+- **Look calibration (darwin, manual or nightly):** render a still with nltl-animate (`--motion still`, one frame) and the same scene in nltl-live offscreen at the same size, then compare means and standard deviations per region within a tolerance, for every built-in grade.
+- **Soak:** a 2-hour rehearsal run with frame time logging. The test fails on any frame over 33 ms after warm-up, or on memory growth.
+- **The shared refactors (M0):** every existing nltl-animate test passes unchanged, and the integration renders don't change.
+
+## Plan
+
+Each milestone ends with something runnable and is its own PR.
+
+| # | Milestone | Done when |
+|---|---|---|
+| M0 | **Groundwork** in the shared packages: `Turns`/`PoseFromTurns`/`PulseFromTurn`, a streaming `OnsetDetector` with `Envelope` over a window, exported grid scoring. No behavior change. ([#10](https://github.com/nothinglefttolearn/nltl-animate/pull/10)) | nltl-animate tests and integration renders unchanged |
+| M1 | **Tracker and clock, without a window:** `internal/live/beat`, `internal/live/clock`, `nltl-live track mix.wav` printing a timeline (time, mode, BPM, confidence, bar) | Fixture tests pass; the timeline of a real mix looks right |
+| M2 | **First pixels:** Ebitengine window, single layout, grade shader, breath/shake/pulse from the clock, `--audio` file playback, one hard-coded scene | The breath visibly follows a rehearsal mix; the look calibration test is close for the built-in grades |
+| M3 | **Sets:** the Set file, `check`, director (bars, phrases, crossfades, end of list), single with switching, layers, shade, `free_motion`, `fit`, text | A rehearsal of a real Set runs end to end |
+| M4 | **Controls and status:** actions, keyboard in both windows, Bubble Tea status, intensity, ×2/÷2, tap, beat one, hold, blackout | Every action works in rehearsal |
+| M5 | **Gig-ready:** live input (`--input`, `devices`), fullscreen on a chosen display, preloading, supervisor and resume, caffeinate, reconnecting the input, logs, macOS CI job, the guide's live section | 2-hour soak passes; one home "gig" through a mixer and the projector |
+| v1.1 | Grid layout (same and mixed tiles), MIDI mapping | |
+| v2 | Train, `react` (energy scaling the motion), Syphon output, phrase detection from energy | |
+
+M1 is the riskiest part and needs no graphics, so it comes first: if audio-only tracking turns out to be unreliable in a real room, that's worth knowing before building anything else.
+
+## Risks and open questions
+
+- **Tracking in a real room.** Booth outputs vary in level and EQ, and long blends of two tracks at slightly different tempos confuse any tracker. Mitigations: the tempo range, the confidence threshold, coasting, and the manual actions. If it's still not good enough, getting the tempo from the DJ gear (Ableton Link, Pro DJ Link) is the planned next step. The clock already takes a tempo, a phase and a confidence from anywhere.
+- **The downbeat.** Bars are counted from the lock, so phrase boundaries may be off by a few beats from the real phrases until corrected with `beat_one`.
+- **Latency.** The interface, the analysis window and the projector each add delay. `offset_ms` covers it, but has to be measured once per setup (tap along in rehearsal against a known click).
+- **Matching the look exactly.** Some ffmpeg filters (notably `noise` and `vignette`) may only be approximated. If the difference shows, the live version is the one to adjust.
+- **Square artwork on a 16:9 screen.** `cover` crops a lot of a square image. It may be worth a Set-level default other than `cover`, once it's seen on a real screen.
+- **Name and README.** The repo becomes "nltl-animate and nltl-live". The README would gain a short section, with the details in the guide.
