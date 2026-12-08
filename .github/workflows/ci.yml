@@ -75,8 +75,10 @@ jobs:
     timeout-minutes: 10
     strategy:
       matrix:
-        goos: [linux, darwin, windows]
-        goarch: [amd64, arm64]
+        # Apple Silicon Macs, where the tools are used, and ARM Linux.
+        include:
+          - { goos: darwin, goarch: arm64 }
+          - { goos: linux, goarch: arm64 }
     steps:
       - uses: actions/checkout@v5
       - uses: jdx/mise-action@v3
