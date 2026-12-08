@@ -1,0 +1,243 @@
+# An example Set that tries to show as many different looks as nltl-live can
+# make. Every built-in grade and motion appears at least once, plus the custom
+# ones in nltl.yaml, across both layouts, both fits, the full range of spread,
+# hold_beats from 1 to 32, every crossfade from a cut to 8 bars, and every
+# nltl-values art color for the text.
+#
+#   nltl-live check gig.yaml                         # validate it
+#   nltl-live still gig.yaml --scene tunnel --beat 8 # look at one moment
+#   nltl-live play --audio mix.wav gig.yaml          # rehearse it
+#
+# Image paths are relative to this file. Put your folders next to it:
+#   nltl-face-pink.png  notebook/  cutouts/  cutouts-secondary/  low-ink/
+#
+# It runs as a set would: quiet open, build, peak, breakdown, second peak,
+# and out. About 336 bars, roughly 10 minutes at 135 BPM, then it loops.
+
+config: nltl.yaml          # custom grades and motions: the same file nltl-animate reads
+bpm_range: [125, 145]      # tracked tempos are folded into this range
+phrase_bars: 16            # scenes change on phrase boundaries, so an 8-bar scene waits for the next one
+crossfade_beats: 8         # default crossfade between scenes
+free_bpm: 100              # the loose tempo free time drifts around
+wander: 25                 # how far it drifts, ±%
+offset_ms: 40              # show beats this much earlier, for audio and projector latency
+background: "#000000"      # behind contained images and transparent layers
+end: loop                  # after the last scene: loop | shuffle | hold
+text:                      # leave out for no text
+  words: NLTL
+  every_bars: 10           # shown every 10 bars (default 64), often enough to see each scene's text_color...
+  bars: 4                  # ...for 4 bars (default)
+  color: art.primary       # an nltl-values color token (default art.primary)
+
+scenes:
+  # ── Open ───────────────────────────────────────────────────────────────
+
+  # A poster: the whole image on black, untouched and motionless. If the beat
+  # drops out it eases into a gentle drift rather than staying frozen.
+  - name: opening
+    layout: single
+    images: [nltl-face-pink.png]
+    fit: contain
+    grade: clean
+    motion: still
+    free_motion: gentle
+    text: false
+    bars: 16
+
+  # Notebook pages, a new one every 4 bars, each a little lighter or darker.
+  - name: notebook
+    layout: single
+    images: [notebook/*.png]
+    hold_beats: 16
+    grade: mono
+    motion: shifting
+    text_color: art.primary
+    seed: 7
+    bars: 16
+
+  # The same pages flicking past on every beat, as harsh photocopies at full
+  # shade, cut in hard. A different seed gives a different order.
+  - name: notebook-flicker
+    layout: single
+    images: [notebook/*.png]
+    hold_beats: 1
+    grade: xerox
+    motion: flicker
+    text_color: art.canvas
+    seed: 3
+    crossfade_beats: 0        # a cut
+    bars: 8
+
+  # ── Build ──────────────────────────────────────────────────────────────
+
+  - name: many-canvas
+    layout: single
+    images: [cutouts-secondary/*.png]
+    hold_beats: 12            # a new image every 3 bars
+    grade: muted
+    motion: steady
+    text_color: art.secondary
+    seed: 6
+    bars: 32
+
+  # Spread 0: every layer breathes and shakes in lockstep, so the stack moves
+  # as one flat collage. Faded, like an old print.
+  - name: secondary-stack
+    layout: layers
+    images: [cutouts-secondary/*.png]
+    spread: 0
+    fit: contain
+    grade: faded
+    motion: gentle
+    text_color: art.bg-dark
+    bars: 16
+
+  # Spread 0.5: layers half out of step, so they slide against each other.
+  # Saturated, fast and deep.
+  - name: faces-restless
+    layout: layers
+    images: [cutouts/*.png]
+    spread: 0.5
+    grade: vivid
+    motion: restless
+    text_color: brand.secondary
+    crossfade_beats: 4
+    bars: 16
+
+  # Spread 1: layers as far out of step as they go, each at its own point in
+  # the breath. Soft and hazy; a deep drift when the beat goes.
+  - name: drifting-faces
+    layout: layers
+    images: [cutouts/*.png]
+    spread: 1
+    fit: contain
+    grade: dream
+    motion: slow-breath
+    free_motion: drift
+    text_color: art.bg-dark
+    crossfade_beats: 16
+    bars: 16
+
+  # ── Breakdown ──────────────────────────────────────────────────────────
+
+  - name: low-ink-dream
+    layout: layers
+    images: [low-ink/*.png]
+    spread: 1
+    grade: dream
+    motion: slow-breath
+    free_motion: drift
+    fit: contain
+    text_color: art.bg-light
+    crossfade_beats: 16
+    bars: 32
+
+  # Nearly invisible: flat, colorless layers sinking into the vignette, with
+  # one enormous 16-bar zoom. No text, and a slow 8-bar crossfade in.
+  - name: low-ink-ghost
+    layout: layers
+    images: [low-ink/*.png]
+    spread: 0.25
+    fit: contain
+    grade: ghost
+    motion: glacier
+    text: false
+    crossfade_beats: 32
+    bars: 32
+
+  # One face in a spotlight, edges falling to black, a deep slow zoom.
+  - name: tunnel
+    layout: single
+    images: [nltl-face-pink.png]
+    grade: tunnel
+    motion: drift
+    text_color: art.canvas
+    bars: 16
+
+  # Fog with a 4-bar brightness tide; only two images over the whole scene.
+  # In free time the tide stops and the zoom takes over.
+  - name: fog-tide
+    layout: single
+    images: [low-ink/*.png]
+    hold_beats: 32
+    grade: fog
+    motion: tide
+    free_motion: glacier
+    text_color: art.primary
+    seed: 11
+    bars: 32
+
+  # ── Peak ───────────────────────────────────────────────────────────────
+
+  # Gritty, shaking pages every half bar, cut in.
+  - name: notebook-nervous
+    layout: single
+    images: [notebook/*.png]
+    hold_beats: 2
+    grade: grit
+    motion: nervous
+    text_color: brand.primary
+    seed: 21
+    crossfade_beats: 0
+    bars: 16
+
+  # Bleached layers in a handheld tremor.
+  - name: cutouts-tremor
+    layout: layers
+    images: [cutouts/*.png]
+    spread: 1
+    grade: bleach
+    motion: tremor
+    text_color: art.primary
+    crossfade_beats: 4
+    bars: 8
+
+  # A hard pulse on every beat, a new image every bar. If the beat is lost it
+  # stops dead instead of drifting: the silence shows.
+  - name: pound
+    layout: single
+    images: [cutouts/*.png]
+    hold_beats: 4
+    grade: dark
+    motion: pound
+    free_motion: still
+    seed: 4
+    crossfade_beats: 0
+    bars: 16                  # text_color left out: the Set's art.primary
+
+  # Full-saturation layers throbbing on every beat, with half-transparent
+  # text (#RRGGBBAA: a hex color with alpha).
+  - name: neon-throb
+    layout: layers
+    images: [cutouts-secondary/*.png]
+    spread: 0.75
+    fit: contain
+    grade: neon
+    motion: throb
+    text_color: "#F3EEE380"
+    bars: 16
+
+  # No grade at all, lurching forward every two beats.
+  - name: raw-lurch
+    layout: single
+    images: [cutouts-secondary/*.png]
+    hold_beats: 8
+    grade: raw
+    motion: lurch
+    text_color: art.secondary
+    seed: 9
+    bars: 16
+
+  # ── Out ────────────────────────────────────────────────────────────────
+
+  # Back to the poster, now graded and breathing, with an 8-bar fade in and
+  # the words over it.
+  - name: closing
+    layout: single
+    images: [nltl-face-pink.png]
+    fit: contain
+    grade: muted
+    motion: gentle
+    text_color: art.canvas
+    crossfade_beats: 32
+    bars: 32

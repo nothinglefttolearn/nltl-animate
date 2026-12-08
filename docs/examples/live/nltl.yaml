@@ -1,0 +1,105 @@
+# Custom grades and motions for gig.yaml: looks that sit outside the
+# built-ins, so the example Set covers as much of the dial space as it can.
+# Run `nltl-animate grades --config nltl.yaml` (and `motions`) to see the
+# resolved dials.
+
+grades:
+  # No grade at all: the artwork exactly as drawn. A baseline to cut to.
+  - name: raw
+    extends: clean
+    contrast: 0
+    saturation: 0
+    softness: 0
+    vignette: 0
+    grain: 0
+
+  # Overexposed photocopy: blown contrast, nearly no color, sharp.
+  - name: bleach
+    contrast: 60
+    saturation: -70
+    softness: 0
+    vignette: 20
+    grain: 35
+
+  # Black and white pushed further than mono: hard edges, heavy toner noise.
+  - name: xerox
+    extends: mono
+    contrast: 80
+    softness: 0
+    vignette: 10
+    grain: 70
+
+  # Further into haze than dream: shapes and glow, little detail.
+  - name: fog
+    extends: dream
+    contrast: -40
+    softness: 80
+    vignette: 60
+    grain: 5
+
+  # As much color as the dials allow, deep corners, no grain.
+  - name: neon
+    extends: vivid
+    contrast: 35
+    saturation: 100
+    vignette: 50
+    grain: 0
+
+  # Barely there: flat, colorless, soft, sinking into the dark.
+  - name: ghost
+    contrast: -60
+    saturation: -90
+    softness: 25
+    vignette: 70
+    grain: 50
+
+motions:
+  # The one from nltl.yaml.example: a slow, deeper breath.
+  - name: slow-breath
+    extends: gentle
+    breath: 2
+    breath_beats: 16
+
+  # A huge zoom over 64 beats (16 bars) and nothing else.
+  - name: glacier
+    breath: 12
+    breath_beats: 64
+    shake: 0
+    pulse: 0
+
+  # A brightness swell over 4 bars: the picture rises and falls like a tide.
+  - name: tide
+    breath: 1
+    breath_beats: 16
+    shake: 0
+    pulse: 30
+    pulse_beats: 16
+
+  # A deep zoom every 2 beats: the frame lurches forward and back.
+  - name: lurch
+    breath: 6
+    breath_beats: 2
+    shake: 0.5
+    pulse: 6
+    pulse_beats: 2
+
+  # Heavy jitter and no breath: handheld camera in a crowd.
+  - name: tremor
+    breath: 0.3
+    shake: 6
+    pulse: 0
+
+  # A breath and a bright pulse on every beat. Pulses stay at one per beat
+  # (about 2 a second at 135 BPM): faster flashing risks photosensitivity.
+  - name: throb
+    breath: 2
+    breath_beats: 1
+    shake: 0.2
+    pulse: 25
+    pulse_beats: 1
+
+  # Shade at its maximum: each image shown is much lighter or darker than
+  # the last. Pair with a short hold_beats.
+  - name: flicker
+    extends: steady
+    shade: 50
