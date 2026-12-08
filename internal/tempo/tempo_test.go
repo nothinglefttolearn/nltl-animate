@@ -247,7 +247,11 @@ func TestBeatGridScoring(t *testing.T) {
 	if best != BestPhaseScore(env, bpm) {
 		t.Errorf("BestPhaseScore = %g, want %g", BestPhaseScore(env, bpm), best)
 	}
-	wantPhase := math.Mod(p.offset*EnvelopeRate-float64(frameSize)/2/hop+period, period)
+	// StepTime(i) = p.offset is where the first kick is.
+	wantPhase := math.Mod((p.offset*SampleRate-frameSize/2)/hop+period, period)
+	if math.Abs(StepTime(wantPhase)-p.offset) > 1e-9 {
+		t.Fatalf("StepTime(%g) = %g, want %g", wantPhase, StepTime(wantPhase), p.offset)
+	}
 	if d := math.Abs(bestPhase - wantPhase); min(d, period-d) > 3 {
 		t.Errorf("best phase %g steps, want about %g (beat period %g)", bestPhase, wantPhase, period)
 	}
@@ -255,5 +259,22 @@ func TestBeatGridScoring(t *testing.T) {
 	noise := Envelope(NewOnsetDetector().Write(synth(pattern{bpm: bpm, seconds: 20, noise: 0.3}, 13)))
 	if ClearBeat(noise, bpm) {
 		t.Error("noise should not be a clear beat")
+	}
+}
+
+func TestBeatContrastAndBestPhase(t *testing.T) {
+	p := fourOnTheFloor(128)
+	p.seconds = 20
+	env := Envelope(NewOnsetDetector().Write(synth(p, 14)))
+	c := BeatContrast(env, 128)
+	if c < MinBeatContrast || ClearBeat(env, 128) != (c >= MinBeatContrast) {
+		t.Errorf("contrast %g for a steady beat; ClearBeat %v", c, ClearBeat(env, 128))
+	}
+	phase, score := BestPhase(env, 128)
+	if score != BestPhaseScore(env, 128) || phase < 0 || phase >= 60.0/128*EnvelopeRate {
+		t.Errorf("BestPhase = %g, %g; BestPhaseScore %g", phase, score, BestPhaseScore(env, 128))
+	}
+	if BeatContrast(make([]float64, 1000), 128) != 0 {
+		t.Error("an envelope with no onsets should have contrast 0")
 	}
 }

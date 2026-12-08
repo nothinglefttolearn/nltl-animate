@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeTool puts an executable shell script called name first on PATH.
@@ -73,6 +74,47 @@ func TestDecodeMono(t *testing.T) {
 func TestDecodeMonoError(t *testing.T) {
 	fakeTool(t, "ffmpeg", "echo 'a.mp3: No such file or directory' >&2\nexit 1\n")
 	_, err := DecodeMono("a.mp3", 11025, 300)
+	assertErrContains(t, err, "ffmpeg failed", "No such file")
+}
+
+func TestStreamMono(t *testing.T) {
+	argsFile := filepath.Join(t.TempDir(), "args")
+	// 1.0, -0.5 and 2.0 as little-endian float32, the last one split across
+	// two writes so a block boundary falls inside a sample.
+	fakeTool(t, "ffmpeg", `printf '%s\n' "$@" > `+argsFile+"\n"+
+		`printf '\000\000\200\077\000\000\000\277\000\000'`+"\nsleep 0.1\n"+`printf '\000\100'`+"\n")
+	var got []float32
+	err := StreamMono("a.mp3", 11025, func(s []float32) error {
+		got = append(got, s...)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0] != 1 || got[1] != -0.5 || got[2] != 2 {
+		t.Errorf("samples = %v", got)
+	}
+	raw, _ := os.ReadFile(argsFile)
+	if args := strings.Join(strings.Fields(string(raw)), " "); !strings.Contains(args, "-i a.mp3 -vn -ac 1 -ar 11025 -f f32le pipe:1") {
+		t.Errorf("args = %s", args)
+	}
+}
+
+func TestStreamMonoStopsOnCallbackError(t *testing.T) {
+	fakeTool(t, "ffmpeg", `printf '\000\000\200\077'`+"\nsleep 5\n")
+	stop := errors.New("enough")
+	start := time.Now()
+	if err := StreamMono("a.mp3", 11025, func([]float32) error { return stop }); !errors.Is(err, stop) {
+		t.Errorf("err = %v, want the callback's error", err)
+	}
+	if time.Since(start) > 3*time.Second {
+		t.Error("ffmpeg was not stopped")
+	}
+}
+
+func TestStreamMonoError(t *testing.T) {
+	fakeTool(t, "ffmpeg", "echo 'a.mp3: No such file or directory' >&2\nexit 1\n")
+	err := StreamMono("a.mp3", 11025, func([]float32) error { return nil })
 	assertErrContains(t, err, "ffmpeg failed", "No such file")
 }
 
