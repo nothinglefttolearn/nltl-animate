@@ -1,0 +1,35 @@
+//kage:unit pixels
+
+// One pass of the grade's blur: gblur's exponential kernel (look.Params),
+// along Direction. Run horizontally, then vertically. Past the image's
+// edge the edge pixel repeats, as in ffmpeg.
+
+package main
+
+// Direction is (1, 0) or (0, 1).
+var Direction vec2
+
+// Nu is how much each tap's weight falls per pixel of distance.
+var Nu float
+
+// Radius is how many taps each side to sample (at most 64).
+var Radius float
+
+// Norm makes the weights sum to 1: the center tap's weight.
+var Norm float
+
+func Fragment(dstPos vec4, srcPos vec2, color vec4) vec4 {
+	lo := imageSrc0Origin() + 0.5
+	hi := imageSrc0Origin() + imageSrc0Size() - 0.5
+	acc := imageSrc0UnsafeAt(clamp(srcPos, lo, hi)) * Norm
+	w := Norm
+	for i := 1; i <= 64; i++ {
+		if float(i) > Radius {
+			break
+		}
+		w *= Nu
+		d := Direction * float(i)
+		acc += (imageSrc0UnsafeAt(clamp(srcPos+d, lo, hi)) + imageSrc0UnsafeAt(clamp(srcPos-d, lo, hi))) * w
+	}
+	return acc
+}

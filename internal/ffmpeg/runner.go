@@ -157,6 +157,57 @@ func StreamMono(path string, rate int, fn func(samples []float32) error) error {
 	return nil
 }
 
+// PCMReader decodes path for playback: 16-bit little-endian stereo at rate
+// Hz, read as ffmpeg produces it. Closing it stops ffmpeg; reading after
+// the end gives io.EOF, or ffmpeg's error if it failed.
+func PCMReader(path string, rate int) (io.ReadCloser, error) {
+	cmd := exec.Command("ffmpeg",
+		"-hide_banner", "-loglevel", "error",
+		"-i", path,
+		"-vn", "-ac", "2", "-ar", strconv.Itoa(rate),
+		"-f", "s16le", "pipe:1",
+	)
+	r := &pcmReader{cmd: cmd}
+	cmd.Stderr = &r.stderr
+	cmd.WaitDelay = 2 * time.Second
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, commandError("ffmpeg", err, nil)
+	}
+	r.out = out
+	return r, nil
+}
+
+type pcmReader struct {
+	cmd    *exec.Cmd
+	out    io.ReadCloser
+	stderr bytes.Buffer
+	done   bool
+}
+
+func (r *pcmReader) Read(p []byte) (int, error) {
+	n, err := r.out.Read(p)
+	if err == io.EOF && !r.done {
+		r.done = true
+		if werr := r.cmd.Wait(); werr != nil {
+			return n, commandError("ffmpeg", werr, r.stderr.Bytes())
+		}
+	}
+	return n, err
+}
+
+func (r *pcmReader) Close() error {
+	if !r.done {
+		r.done = true
+		_ = r.cmd.Process.Kill()
+		_ = r.cmd.Wait()
+	}
+	return nil
+}
+
 func Render(opts Options) error {
 	duration := opts.Duration
 	if opts.Preview && duration > video.PreviewSeconds {

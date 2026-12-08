@@ -48,8 +48,9 @@ jobs:
         run: mise run build
 
   integration:
-    # Renders a short clip of every layout with a real ffmpeg (Ubuntu's is
-    # 6.x; the grid layout needs >= 5.1).
+    # With a real ffmpeg (Ubuntu's is 6.x; the grid layout needs >= 5.1):
+    # renders a short clip of every layout, follows a recording with
+    # nltl-live track, and checks nltl-live's look against ffmpeg's filters.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -60,8 +61,26 @@ jobs:
         with:
           install_args: go
           cache: true
-      - name: Render every layout with ffmpeg
+      - name: Integration tests with ffmpeg
         run: mise run test:integration
+
+  macos:
+    # nltl-live's window and audio only build on macOS (internal/live/screen
+    # and cmd/nltl-live/play_darwin.go), so lint, build and test it there.
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: jdx/mise-action@v3
+        with:
+          install_args: go golangci-lint
+          cache: true
+      - name: Lint for macOS
+        run: mise run lint
+      - name: Build nltl-live
+        run: go build -trimpath ./cmd/nltl-live/
+      - name: Test nltl-live
+        run: go test -count=1 ./cmd/nltl-live/... ./internal/live/...
 
   build:
     # Cross-compile check: the tool is used on macOS, so make sure it builds there too.

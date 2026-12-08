@@ -34,8 +34,8 @@ env = { CGO_ENABLED = "1" }
 run = "go test -race -shuffle=on -covermode=atomic -coverprofile=coverage.out ./..."
 
 [tasks."test:integration"]
-description = "Render a short clip of every layout with the real ffmpeg on PATH"
-run = "go test -tags integration -run Integration -count=1 -v ./cmd/..."
+description = "Tests with the real ffmpeg on PATH: render every layout, follow a recording, calibrate nltl-live's look"
+run = "go test -tags integration -run Integration -count=1 -v ./..."
 
 [tasks.bench]
 description = "Run benchmarks"
