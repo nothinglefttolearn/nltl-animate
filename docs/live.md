@@ -182,8 +182,8 @@ Actions from the keyboard (terminal or window), and later MIDI, go into one chan
 ### cgo and CI
 
 - Ebitengine needs no cgo on macOS. malgo does. To keep everything else pure Go, testable on Ubuntu, and inside the existing `CGO_ENABLED=0` setup, only `internal/live/screen`, `internal/live/audioin` and the file wiring them into `cmd/nltl-live` are `//go:build darwin`. Everything else (tracker, clock, director, set, scene) is plain Go, with tests in the normal `mise run test`.
-- New mise task `build:live` (with `CGO_ENABLED=1`), and a new CI job on `macos-latest` that builds `nltl-live` and runs the darwin-only tests.
-- The cross-compile matrix keeps building only `./cmd/nltl-animate`.
+- No macOS runner: they queue too long. Until live input (M5) brings cgo, everything for macOS is checked from Ubuntu. `mise run lint:darwin` lints and type-checks the macOS-only files, and the cross-compile matrix builds `./cmd/nltl-live` too. Running it (window, audio, sync) is checked by hand on a Mac.
+- M5's live input (malgo) needs cgo, so `nltl-live` will then be built on a Mac (a mise task with `CGO_ENABLED=1`). CI keeps checking it compiles, with the audio input stubbed out off macOS.
 
 ## The beat tracker
 
@@ -343,7 +343,7 @@ Each milestone ends with something runnable and is its own PR.
 |---|---|---|
 | M0 | **Groundwork** in the shared packages: `Turns`/`PoseFromTurns`/`PulseFromTurn`, a streaming `OnsetDetector` with `Envelope` over a window, exported grid scoring. No behavior change. ([#10](https://github.com/nothinglefttolearn/nltl-animate/pull/10)) | nltl-animate tests and integration renders unchanged |
 | M1 | **Tracker and clock, without a window:** `internal/live/beat`, `internal/live/clock`, `nltl-live track mix.wav` printing a timeline (time, mode, BPM, confidence, bar) | Fixture tests pass; the timeline of a real mix looks right |
-| M2 | **First pixels:** Ebitengine window, single layout, grade shader, breath/shake/pulse from the clock, `--audio` file playback, one hard-coded scene (`nltl-live play --audio mix.wav cover.jpg` with `--grade`, `--motion`, `--free-motion` and `--config`, until M3's Sets), and the macOS CI job (the first code that only builds on macOS) | The breath visibly follows a rehearsal mix; the look calibration test is close for the built-in grades |
+| M2 | **First pixels:** Ebitengine window, single layout, grade shader, breath/shake/pulse from the clock, `--audio` file playback, one hard-coded scene (`nltl-live play --audio mix.wav cover.jpg` with `--grade`, `--motion`, `--free-motion` and `--config`, until M3's Sets), and macOS checks in CI without a Mac runner (lint as macOS, cross-compile), running it checked by hand on a Mac | The breath visibly follows a rehearsal mix; the look calibration test is close for the built-in grades |
 | M3 | **Sets:** the Set file, `check`, director (bars, phrases, crossfades, end of list), single with switching, layers, shade, `free_motion`, `fit`, text | A rehearsal of a real Set runs end to end |
 | M4 | **Controls and status:** actions, keyboard in both windows, Bubble Tea status, intensity, ×2/÷2, tap, beat one, hold, blackout | Every action works in rehearsal |
 | M5 | **Gig-ready:** live input (`--input`, `devices`), fullscreen on a chosen display, preloading, supervisor and resume, caffeinate, reconnecting the input, logs, the guide's live section | 2-hour soak passes; one home "gig" through a mixer and the projector |

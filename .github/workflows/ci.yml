@@ -40,6 +40,8 @@ jobs:
         run: mise run mod:verify
       - name: Lint
         run: mise run lint
+      - name: Lint for macOS
+        run: mise run lint:darwin
       - name: Test
         run: mise run test
       - name: Scan for vulnerabilities
@@ -64,26 +66,11 @@ jobs:
       - name: Integration tests with ffmpeg
         run: mise run test:integration
 
-  macos:
-    # nltl-live's window and audio only build on macOS (internal/live/screen
-    # and cmd/nltl-live/play_darwin.go), so lint, build and test it there.
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v5
-      - uses: jdx/mise-action@v3
-        with:
-          install_args: go golangci-lint
-          cache: true
-      - name: Lint for macOS
-        run: mise run lint
-      - name: Build nltl-live
-        run: go build -trimpath ./cmd/nltl-live/
-      - name: Test nltl-live
-        run: go test -count=1 ./cmd/nltl-live/... ./internal/live/...
-
   build:
-    # Cross-compile check: the tool is used on macOS, so make sure it builds there too.
+    # Cross-compile check: the tools are used on macOS, so make sure they build
+    # there too. nltl-live's window and audio are macOS-only, and Ebitengine
+    # needs no cgo there, so this builds them; running them is checked by hand
+    # on a Mac (macOS runners queue too long).
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
@@ -97,7 +84,7 @@ jobs:
           install_args: go
           cache: true
       - name: Build for ${{ matrix.goos }}/${{ matrix.goarch }}
-        run: go build -trimpath ./cmd/nltl-animate/
+        run: go build -trimpath ./cmd/nltl-animate/ ./cmd/nltl-live/
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
