@@ -165,8 +165,8 @@ Shared with nltl-animate (already there):
 
 nltl-animate's behavior and output must not change. Its tests show that.
 
-1. **Motion as a function of oscillator phase, not frames.** Today `PoseAt(frame, w, h, bpm, phase)` and `PulseExpr(bpm)` assume a fixed tempo and 30 fps. Add `motion.PoseFromTurns(breathTurn, shakeTurn, w, h)` and `motion.PulseFromTurn(pulseTurn)`, which take how far each cycle has turned (in cycles), and rebuild `PoseAt` on them. The live clock runs its own oscillators (see [The clock](#the-clock)) and calls the same functions, so the shapes, strengths and the `baseZoom` crop-in can't drift apart between the tools.
-2. **A streaming onset envelope.** Split `tempo.onsetEnvelope` into an `OnsetDetector` that takes samples in blocks and returns envelope values. `tempo.Detect` then feeds it the whole track. `phaseScore` and `clearBeat` are exported for `internal/live/beat`.
+1. **Motion as a function of oscillator phase, not frames.** Today `PoseAt(frame, w, h, bpm, phase)` and `PulseExpr(bpm)` assume a fixed tempo and 30 fps. Add `motion.Turns` (how far each of the breath, shake X, shake Y and pulse cycles has gone round), `Periods` (each cycle's length in beats), `TurnsAt(beat, phase)`, `PoseFromTurns(turns, w, h)` and `PulseFromTurn(turn)`, and rebuild `PoseAt` on them. The live clock runs its own oscillators (see [The clock](#the-clock)) and calls the same functions, so the shapes, strengths and the `baseZoom` crop-in can't drift apart between the tools.
+2. **A streaming onset envelope, in two steps.** The envelope itself can't stream sample by sample: its detrending looks 0.2 s ahead and scales by the mean of the stretch. So the expensive part streams. `OnsetDetector.Write` takes samples in blocks of any size and returns per-band spectral flux (`BandFlux`). `Envelope` then evens out a stretch of it. `tempo.Detect` passes the whole track, and the live tracker passes a recent window. `ClearBeat`, `PhaseScore`, `BestPhaseScore` and `EnvelopeRate` are exported for `internal/live/beat`.
 
 The ffmpeg translation (`MoveFilter`, `PulseExpr`, `Grade.Filter`) stays where it is. It's only strings, and nothing in `internal/live` calls it. The rule "each package translates its dials into ffmpeg values; nothing outside them knows the ffmpeg units" gets a twin: only `internal/live/screen` knows shader units.
 
@@ -190,9 +190,9 @@ Actions from the keyboard (terminal or window), and later MIDI, go into one chan
 `internal/live/beat`: a streaming Go port of `internal/tempo`.
 
 1. **Input.** Capture at the device rate (44.1 or 48 kHz), sum to mono, low-pass and decimate to `tempo.SampleRate` (11025 Hz).
-2. **Onset envelope.** The same spectral flux as today (512-sample FFT, 128-sample hop, ~86 Hz envelope), produced continuously. Keep the last ~12 s.
+2. **Onset envelope.** The same spectral flux as today (512-sample FFT, 128-sample hop, ~86 Hz envelope), streamed by `tempo.OnsetDetector`. Keep the last ~12 s of band flux, and compute `tempo.Envelope` over it for each estimate.
 3. **Tempo, every 0.5 s.** Autocorrelation over the window, as in `coarseTempo`, but every candidate is folded into `bpm_range` before scoring (×2 or ÷2 until it fits). With 125–145, every tempo has exactly one image in range, so half/double-time errors mostly go away. Refine to 0.1 BPM by grid fit (`fineTempo`'s method, not limited to whole numbers).
-4. **Confidence.** `clearBeat`'s contrast ratio over the window: on-grid onsets against a random grid phase. Steady beats score 5–10, noise and drones about 1.2, and the threshold today is 2.
+4. **Confidence.** `ClearBeat`'s contrast ratio over the window: on-grid onsets against a random grid phase. Steady beats score 5–10, noise and drones about 1.2, and the threshold today is 2.
 5. **Phase.** The grid offset that best fits the last ~8 s (`bestPhaseScore`), expressed as "the beat nearest now lands at time t".
 6. **Smoothing.** Publish a new tempo only once estimates agree (median of the last 4 within ±1 BPM). Real tempo changes during a mix are slow (pitch faders), so lag is fine, but jitter is not.
 
@@ -329,7 +329,7 @@ Each milestone ends with something runnable and is its own PR.
 
 | # | Milestone | Done when |
 |---|---|---|
-| M0 | **Groundwork** in the shared packages: `PoseFromTurns`/`PulseFromTurn`, a streaming `OnsetDetector`, exported grid scoring. No behavior change. | nltl-animate tests and integration renders unchanged |
+| M0 | **Groundwork** in the shared packages: `Turns`/`PoseFromTurns`/`PulseFromTurn`, a streaming `OnsetDetector` with `Envelope` over a window, exported grid scoring. No behavior change. ([#10](https://github.com/nothinglefttolearn/nltl-animate/pull/10)) | nltl-animate tests and integration renders unchanged |
 | M1 | **Tracker and clock, without a window:** `internal/live/beat`, `internal/live/clock`, `nltl-live track mix.wav` printing a timeline (time, mode, BPM, confidence, bar) | Fixture tests pass; the timeline of a real mix looks right |
 | M2 | **First pixels:** Ebitengine window, single layout, grade shader, breath/shake/pulse from the clock, `--audio` file playback, one hard-coded scene | The breath visibly follows a rehearsal mix; the look calibration test is close for the built-in grades |
 | M3 | **Sets:** the Set file, `check`, director (bars, phrases, crossfades, end of list), single with switching, layers, shade, `free_motion`, `fit`, text | A rehearsal of a real Set runs end to end |
