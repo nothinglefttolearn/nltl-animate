@@ -60,6 +60,7 @@ func TestViewStates(t *testing.T) {
 		{func(s *Snapshot) { s.TextShowing = true }, []string{"text showing"}},
 		{func(s *Snapshot) { s.TextAt = math.NaN() }, []string{"no text"}},
 		{func(s *Snapshot) { s.QuitArmed = true }, []string{"press Q again to quit"}},
+		{func(s *Snapshot) { s.Source, s.InputLost = "Scarlett 2i2 USB", true }, []string{"Scarlett 2i2 USB LOST: looking for it every 2 s", "LOCKED"}},
 	}
 	for _, c := range cases {
 		s := snapshot()

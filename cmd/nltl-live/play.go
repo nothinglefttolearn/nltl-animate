@@ -2,7 +2,9 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"strconv"
 
 	"github.com/spf13/cobra"
 
@@ -12,22 +14,36 @@ import (
 // playOptions is what `play` needs.
 type playOptions struct {
 	audio      string
+	input      string
+	display    int
 	setPath    string
 	fullscreen bool
 
 	set *set.Set
 }
 
+// live reports whether this is a gig (live input) rather than a rehearsal
+// (a recording).
+func (o playOptions) live() bool { return o.audio == "" }
+
 func playCmd() *cobra.Command {
 	var o playOptions
 	cmd := &cobra.Command{
-		Use:   "play --audio <recording> <set.yaml>",
-		Short: "Rehearse a Set: play a recording with the Set's scenes moving to it",
-		Long: `Plays a recording (a DJ mix, say) through the speakers and shows the Set's
-scenes in time with it, as at a gig: each scene for its bars, changing on
-phrase boundaries with a crossfade, the text coming round every so often.
-The beat comes from listening to the recording, as it will from the mixer:
-the scenes breathe freely until the beat is found, then in time with it.
+		Use:   "play <set.yaml>",
+		Short: "Play a Set: live from an audio input, or rehearsed against a recording",
+		Long: `Shows the Set's scenes in time with the music: each scene for its bars,
+changing on phrase boundaries with a crossfade, the text coming round every
+so often. The beat comes from listening to the music: the scenes breathe
+freely until the beat is found, then in time with it.
+
+At a gig it listens to an audio input (the mixer's booth or record out
+through an audio interface: --input, else the default input) and fills a
+display (--display, else the last one, usually the projector). "nltl-live
+devices" lists both. If the input is lost, the picture keeps moving while
+it is looked for every 2 s.
+
+With --audio it rehearses instead: it plays a recording through the
+speakers, in a window (or --fullscreen), and follows that.
 
 Every image is loaded before the music starts. The terminal shows what's
 playing and how the beat is followed. Keys work in the terminal and in the
@@ -39,7 +55,7 @@ window alike:
   1       the beat now is beat one         2   move the beat half a beat
   = / -   intensity up or down             Q   twice within 2 s: quit
 
-Only on macOS for now.`,
+The Mac and the display stay awake while it plays. Only on macOS.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true
@@ -51,18 +67,25 @@ Only on macOS for now.`,
 		},
 	}
 	f := cmd.Flags()
-	f.StringVar(&o.audio, "audio", "", "the recording to play and follow (required)")
-	f.BoolVar(&o.fullscreen, "fullscreen", false, "fill the screen instead of a window")
+	f.StringVar(&o.audio, "audio", "", "rehearse: play this recording and follow it, instead of the live input")
+	f.StringVar(&o.input, "input", "", `the audio input to listen to: its name or part of it (default: the system's default input)`)
+	f.IntVar(&o.display, "display", 0, "the display to fill, by its number in \"nltl-live devices\" (default: the last one live, a window in rehearsal)")
+	f.BoolVar(&o.fullscreen, "fullscreen", false, "rehearse fullscreen instead of in a window (always fullscreen live)")
 	return cmd
 }
 
 // resolve checks the options and loads the Set.
 func (o *playOptions) resolve() error {
-	if o.audio == "" {
-		return errors.New("--audio is required: the recording to play")
+	if o.audio != "" {
+		if o.input != "" {
+			return errors.New("--input is for playing live; --audio rehearses with a recording instead")
+		}
+		if _, err := os.Stat(o.audio); err != nil {
+			return err
+		}
 	}
-	if _, err := os.Stat(o.audio); err != nil {
-		return err
+	if o.display < 0 {
+		return fmt.Errorf("--display must be 1 or more, got %d", o.display)
 	}
 	s, err := set.Load(o.setPath)
 	if err != nil {
@@ -70,4 +93,27 @@ func (o *playOptions) resolve() error {
 	}
 	o.set = s
 	return nil
+}
+
+// chooseDisplay is the index of the display to use among n, for --display
+// (from 1; 0 for the default): live, the last one (with a projector
+// attached, that's it); rehearsing, none (-1: a window where macOS puts it).
+func chooseDisplay(n, display int, live bool) (int, error) {
+	switch {
+	case n == 0:
+		return -1, errors.New("no displays found")
+	case display > n:
+		return -1, fmt.Errorf("no display %d: there are %d (see \"nltl-live devices\")", display, n)
+	case display > 0:
+		return display - 1, nil
+	case live:
+		return n - 1, nil
+	}
+	return -1, nil
+}
+
+// caffeinateArgs keeps the Mac and its displays awake while the process
+// pid runs.
+func caffeinateArgs(pid int) []string {
+	return []string{"-dis", "-w", strconv.Itoa(pid)}
 }

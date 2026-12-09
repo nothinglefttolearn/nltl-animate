@@ -1,8 +1,8 @@
 # nltl-live: design and plan
 
-Status: **being built**, in the milestones under [Plan](#plan); M0–M4 are done, so a Set can be rehearsed against a recording with every live control. This is the plan for a second tool in this repo, `nltl-live`. It plays the same layouts, grades and motions as nltl-animate in real time, following the music coming out of a DJ mixer, so a DJ set can have visuals while the music stays improvised.
+Status: **being built**, in the milestones under [Plan](#plan); M0–M5a are done, so a Set plays live from an audio input on a chosen display, or rehearses against a recording, with every live control. This is the plan for a second tool in this repo, `nltl-live`. It plays the same layouts, grades and motions as nltl-animate in real time, following the music coming out of a DJ mixer, so a DJ set can have visuals while the music stays improvised.
 
-Decisions with lasting consequences are in [ADR 0003](adr/0003-live-renders-on-the-gpu.md) (a GPU renderer instead of ffmpeg) and [ADR 0004](adr/0004-one-clock-locked-and-free.md) (one clock with locked and free time). New terms are in [CONTEXT.md](../CONTEXT.md) under _Live_.
+Decisions with lasting consequences are in [ADR 0003](adr/0003-live-renders-on-the-gpu.md) (a GPU renderer instead of ffmpeg), [ADR 0004](adr/0004-one-clock-locked-and-free.md) (one clock with locked and free time) and [ADR 0005](adr/0005-live-input-without-cgo.md) (live input through purego, without cgo). New terms are in [CONTEXT.md](../CONTEXT.md) under _Live_.
 
 - [Goals and non-goals](#goals-and-non-goals)
 - [The setup at a gig](#the-setup-at-a-gig)
@@ -131,11 +131,11 @@ Notes:
 
 ```
 nltl-live check  <set.yaml>                       # validate a Set: files, names, dials, images, font. No window.
-nltl-live play   <set.yaml> [--input NAME] [--display N]   # a gig: fullscreen, live audio, auto-restart
+nltl-live play   <set.yaml> [--input NAME] [--display N]   # a gig: fullscreen, live audio (built in M5a; auto-restart in M5b)
 nltl-live play   --audio mix.wav <set.yaml>       # rehearsal: windowed, plays the file, live controls (built in M3–M4)
 nltl-live still  <set.yaml> --scene NAME --beat N # one moment of a scene as a PNG, on the CPU, anywhere
 nltl-live track  <audio>                          # the tracker's view of a recording, for tuning
-nltl-live devices                                 # list audio inputs and displays
+nltl-live devices                                 # list audio inputs and displays (built in M5a)
 ```
 
 `still` renders with `internal/live/compose`, the CPU version of the GPU's drawing (see [Rendering](#rendering)), so a Set's looks can be checked without audio, a screen or a Mac. Hot reload while rehearsing is not built yet.
@@ -163,7 +163,8 @@ internal/live/
   show/                   a Set as it plays: audio in, actions, frames out, the log and status
   status/                 Bubble Tea terminal status
   screen/      (darwin)   Ebitengine game: window, shaders, drawing scene output
-  audioin/     (darwin)   live audio capture (malgo / miniaudio, cgo) and file playback
+  audioin/                live input: resampling, the lost-device watchdog, pacing;
+               (darwin)   CoreAudio through purego (ADR 0005)
   state/                  the resume file
 ```
 
@@ -192,17 +193,16 @@ The ffmpeg translation (`MoveFilter`, `PulseExpr`, `Grade.Filter`) stays where i
 
 Actions from the keyboard (terminal or window), and later MIDI, go into one channel drained in `Update`, where `internal/live/show` applies them to the clock and the director. The log lines it writes go to the status goroutine through a queue, so drawing never waits for the terminal.
 
-### cgo and CI
+### No cgo, and CI
 
-- Ebitengine needs no cgo on macOS. malgo does. To keep everything else pure Go, testable on Ubuntu, and inside the existing `CGO_ENABLED=0` setup, only `internal/live/screen`, `internal/live/audioin` and the file wiring them into `cmd/nltl-live` are `//go:build darwin`. Everything else (tracker, clock, director, set, scene) is plain Go, with tests in the normal `mise run test`.
-- No macOS runner: they queue too long. Until live input (M5) brings cgo, everything for macOS is checked from Ubuntu. `mise run lint:darwin` lints and type-checks the macOS-only files, and the cross-compile matrix builds `./cmd/nltl-live` too. Running it (window, audio, sync) is checked by hand on a Mac.
-- M5's live input (malgo) needs cgo, so `nltl-live` will then be built on a Mac (a mise task with `CGO_ENABLED=1`). CI keeps checking it compiles, with the audio input stubbed out off macOS.
+- Nothing needs cgo. Ebitengine calls Metal and CoreAudio through purego, and so does the live input ([ADR 0005](adr/0005-live-input-without-cgo.md)). Only the files that touch the system are `//go:build darwin`: the Ebitengine game in `internal/live/screen`, the CoreAudio binding in `internal/live/audioin`, and the files wiring them into `cmd/nltl-live`. Everything else is plain Go, with tests in the normal `mise run test` (the input's resampling, watchdog and pacing included, against a fake device).
+- No macOS runner: they queue too long. `mise run lint:darwin` lints and type-checks the macOS-only files, and the cross-compile matrix builds `./cmd/nltl-live` too. Running it (window, audio, sync, the CoreAudio binding) is checked by hand on a Mac.
 
 ## The beat tracker
 
 `internal/live/beat`: a streaming Go port of `internal/tempo`.
 
-1. **Input.** Mono at `tempo.SampleRate` (11025 Hz). Live input (M5) captures at the device rate (44.1 or 48 kHz), sums to mono, low-passes and decimates to it. `nltl-live track` has ffmpeg do the same to a file (`ffmpeg.StreamMono`).
+1. **Input.** Mono at `tempo.SampleRate` (11025 Hz). Live input captures the interface's first two channels at its own rate (44.1 or 48 kHz), averages them to mono, low-passes below 5 kHz (a 63-tap windowed sinc, so hats don't fold down into the kick's range) and resamples to it (`audioin.Resampler`). `nltl-live track` has ffmpeg do the same to a file (`ffmpeg.StreamMono`).
 2. **Onset envelope.** The same spectral flux as today (512-sample FFT, 128-sample hop, ~86 Hz envelope), streamed by `tempo.OnsetDetector`. Keep the last ~12 s of band flux, and compute `tempo.Envelope` over it for each estimate.
 3. **Tempo, every 0.5 s.** Autocorrelation over the window, as in `coarseTempo`, but only tempos inside `bpm_range` are candidates, in 0.1 BPM steps, with no prior around 120. That's what folds half and double time into the range: a 70 BPM track is reported at 140. The range must be less than an octave (top < 2 × bottom), so no tempo has two candidates in it. Then refine within ±0.5 BPM by grid fit (`fineTempo`'s method). The fit tolerates a little timing error, so neighboring tempos tie; take the **middle** of the tied run (the first one reads 0.2–0.3 BPM low).
 4. **Confidence.** `tempo.BeatContrast` over the window: on-grid onsets against a random grid phase. Steady beats score 5–10, noise and drones about 1.2, and the threshold is 2 (`tempo.MinBeatContrast`). The **last 4 s on their own** must also have a clear beat. Without that, a breakdown would only count once most of the beats before it had left the 12 s window, ~8 s late.
@@ -319,13 +319,16 @@ The keys work whether the terminal or the visuals window has focus. They are mat
  [/] tempo ÷2/×2  T tap  1 beat one  2 half beat
 ```
 
-The clock line turns amber when coasting and shows "FREE · drifting around 100" in free time. It adds ×2 or ÷2, "tapped" and "½ beat" while those are in effect. HOLD and BLACKOUT turn amber when on. The level meter runs from −48 dB to full scale. Each mode change, scene start and action is also logged above the status, with the time into the audio. Still to come: the input's name, and the clock line turning red when the input is lost (M5); an energy meter waits for `react` (v2).
+The clock line turns amber when coasting and shows "FREE · drifting around 100" in free time. It adds ×2 or ÷2, "tapped" and "½ beat" while those are in effect. HOLD and BLACKOUT turn amber when on. The level meter runs from −48 dB to full scale. Each mode change, scene start and action is also logged above the status, with the time into the audio. Live, the AUDIO line names the input. While the input is lost it turns red and says so, and so does the clock line. An energy meter waits for `react` (v2).
 
 ## Reliability
 
 - **Before going live:** `check` runs first. Every image is decoded, every name resolves, and every dial is in range. Any error stops the launch before the window opens.
-- **No beat or no audio:** the clock coasts and then goes free, and the visuals keep moving. A lost input device is retried every 2 s.
-- **Sleep:** `play` runs `caffeinate -dis -w <pid>` alongside itself, so the Mac and the display stay awake for as long as it runs.
+- **No beat or no audio:** the clock coasts and then goes free, and the visuals keep moving. An input that delivers nothing for 1 s counts as lost (unplugged, say). Silence fills in from its last audio, so the tracker hears the gap and the clock coasts and goes free rather than stopping, and the device is looked for (by its UID) every 2 s. When it's back, its audio follows on from the silence. The log says when it's lost and found, and the status shows it in red.
+- **Time from the audio.** Live, the frames' time follows the audio arriving rather than the wall clock (`audioin.Pacer`): it runs smoothly at wall-clock speed, bent by up to 5% toward the audio. An interface's clock runs a little fast or slow against the Mac's, and over 2 hours that would be almost a beat between the picture and the tracker's grid.
+- **Microphone permission.** macOS asks the first time whether the terminal may use the microphone (the audio interface counts). Refused, the input delivers silence, not an error, so after 5 s of digital silence the log says where to allow it.
+- **Sleep:** `play` runs `caffeinate -dis -w <pid>` alongside itself, so the Mac and the display stay awake for as long as it runs (built in M5a).
+- **Display:** live, `play` goes fullscreen on `--display` (numbered as `devices` lists them), by default the last one, which with a projector attached is the projector. The cursor is hidden.
 - **Crashes:** `play` in gig mode is a small supervisor. It starts the actual player as a child process. On an abnormal exit, it starts it again with `--resume` within ~2 s. The child writes `state.json` (Set path, scene index, hold, intensity, last tempo) to `~/Library/Application Support/nltl-live/` at every scene change and action. After 5 crashes in a minute it stops restarting and says so.
 - **Between restarts** the projector shows the macOS desktop of that display for about 2 s. The gig checklist sets that display's wallpaper to black and turns off the Dock and menu bar on it.
 - **Panics** in `Update` and `Draw` are logged with the scene and clock state to `~/Library/Logs/nltl-live/` before exiting, so a crash at a gig can be reproduced at home.
@@ -363,7 +366,8 @@ Each milestone ends with something runnable and is its own PR.
 | M2 | **First pixels:** Ebitengine window, single layout, grade shader, breath/shake/pulse from the clock, `--audio` file playback, one hard-coded scene (`nltl-live play --audio mix.wav cover.jpg` with `--grade`, `--motion`, `--free-motion` and `--config`, until M3's Sets), and macOS checks in CI without a Mac runner (lint as macOS, cross-compile), running it checked by hand on a Mac | The breath visibly follows a rehearsal mix; the look calibration test is close for the built-in grades |
 | M3 | **Sets:** the Set file, `check`, director (bars, phrases, crossfades, end of list), single with switching, layers, shade, `free_motion`, `fit`, text, and `still` (CPU stills of any scene) | A rehearsal of a real Set runs end to end |
 | M4 | **Controls and status:** actions, keyboard in both windows, Bubble Tea status, intensity, ×2/÷2, tap, beat one, half beat, hold, blackout, next/previous | Every action works in rehearsal |
-| M5 | **Gig-ready:** live input (`--input`, `devices`), fullscreen on a chosen display, preloading, supervisor and resume, caffeinate, reconnecting the input, logs, the guide's live section | 2-hour soak passes; one home "gig" through a mixer and the projector |
+| M5a | **Live:** live input without cgo (`--input`, ADR 0005), `devices`, fullscreen on a chosen display, reconnecting the input, the frames paced by the audio, caffeinate | A Set plays from the interface on the projector; unplugging and replugging the interface recovers |
+| M5b | **Gig-ready:** supervisor and resume, logs, preloading, the guide's live section | 2-hour soak passes; one home "gig" through a mixer and the projector |
 | v1.1 | Grid layout (same and mixed tiles), MIDI mapping | |
 | v2 | Train, `react` (energy scaling the motion), Syphon output, phrase detection from energy | |
 
