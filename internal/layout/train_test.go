@@ -340,8 +340,8 @@ func TestMipChainAndSelection(t *testing.T) {
 		t.Errorf("mip color drifted: %v", c)
 	}
 	for target, want := range map[float64]int{1000: 256, 200: 256, 128: 128, 100: 128, 20: 32, 3: 16} {
-		if got := tr.imgs[0].mipFor(target).Bounds().Dy(); got != want {
-			t.Errorf("mipFor(%v) = %d tall, want %d", target, got, want)
+		if got := MipFor(tr.imgs[0].mips, target).Bounds().Dy(); got != want {
+			t.Errorf("MipFor(%v) = %d tall, want %d", target, got, want)
 		}
 	}
 }
@@ -448,5 +448,36 @@ func TestTrainLoopIsSeamless(t *testing.T) {
 	tr.RenderFrame(mid, o.LoopFrames/len(imgs))
 	if bytes.Equal(first.Pix, mid.Pix) {
 		t.Error("one copy later looks the same as frame 0: the images should have moved along")
+	}
+}
+
+// Cars is what RenderFrame draws: the copies that show, far first, at the
+// distance traveled.
+func TestTrainCars(t *testing.T) {
+	tr, err := NewTrain([]image.Image{solid(32, 32, color.RGBA{A: 255}), solid(96, 32, color.RGBA{A: 255}), solid(20, 40, color.RGBA{A: 255})},
+		320, 180, DefaultTrainOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sec := range []float64{0, 0.7, 4.2} {
+		cars := tr.Cars(sec * tr.velocity)
+		var want []copyState
+		for _, c := range tr.copies(sec) {
+			l, _, w, h := tr.screenRect(c.z, tr.imgs[c.img].aspect)
+			if c.alpha > 0 && l+w >= 0 && l <= float64(tr.w) && h >= 0.5 {
+				want = append(want, c)
+			}
+		}
+		if len(cars) != len(want) || len(cars) == 0 {
+			t.Fatalf("at %gs: %d cars, want %d", sec, len(cars), len(want))
+		}
+		for i, c := range cars {
+			if c.Image != want[i].img || c.Alpha != want[i].alpha || c.Look != want[i].look {
+				t.Errorf("at %gs, car %d: %+v, want %+v", sec, i, c, want[i])
+			}
+		}
+	}
+	if tr.Traveled(2) != 2*tr.opts.Spacing {
+		t.Error("Traveled is passes times the spacing")
 	}
 }

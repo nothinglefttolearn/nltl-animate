@@ -1,11 +1,16 @@
 package set
 
 import (
+	"bytes"
+	"image"
 	"image/color"
+	pngenc "image/png"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nothinglefttolearn/nltl-animate/internal/layout"
 )
 
 // setDir writes files into a temp dir: name → content.
@@ -174,8 +179,12 @@ func TestLoadErrors(t *testing.T) {
 		{"background: art.nope\n" + scene, []string{"background", "not an nltl-values color"}},
 		{"text:\n  every_bars: 8\n" + scene, []string{"text: words are required"}},
 		{"text:\n  words: X\n  bars: 8\n  every_bars: 8\n" + scene, []string{"fewer than every_bars"}},
-		{"scenes:\n  - name: one\n    images: [missing/*.png]\n    grade: sepia\n    motion: wobble\n    layout: grid\n    fit: stretch\n",
-			[]string{`scene "one": bars is required`, `nothing matches "missing/*.png"`, `unknown grade "sepia"`, `unknown motion "wobble"`, "grid and train come later", "fit must be"}},
+		{"scenes:\n  - name: one\n    images: [missing/*.png]\n    grade: sepia\n    motion: wobble\n    layout: tiled\n    fit: stretch\n",
+			[]string{`scene "one": bars is required`, `nothing matches "missing/*.png"`, `unknown grade "sepia"`, `unknown motion "wobble"`, "layout must be single, grid, train or layers", "fit must be"}},
+		{"scenes:\n  - layout: grid\n    images: [a.png]\n    bars: 8\n    n: 13\n    tiles: some\n    copies: 4\n",
+			[]string{"scene 1: n must be between 1 and 12", "tiles must be same or mixed", "copies is only for the train layout"}},
+		{"scenes:\n  - layout: train\n    images: [a.png]\n    bars: 8\n    beats: 0\n    fog: 2\n    fov: 5\n    fit: contain\n    n: 2\n",
+			[]string{"scene 1: images: decoding", "scene 1: beats must be more than 0", "fog must be between 0 and 1", "fov must be between", "fit is not for train", "n is only for the grid layout"}},
 		{"scenes:\n  - images: [a.png]\n    bars: 8\n    spread: 2\n    hold_beats: 0\n    crossfade_beats: -1\n",
 			[]string{"scene 1: spread", "hold_beats", "crossfade_beats"}},
 		{scene + "  - name: one\n    images: [a.png]\n    bars: 8\n", []string{"used twice"}},
@@ -194,6 +203,78 @@ func TestLoadErrors(t *testing.T) {
 	}
 	if _, err := Load(filepath.Join(dir, "none.yaml")); err == nil {
 		t.Error("a missing file should fail")
+	}
+}
+
+// png is a w x h PNG, as a string for setDir.
+func png(t *testing.T, w, h int) string {
+	t.Helper()
+	var b bytes.Buffer
+	if err := pngenc.Encode(&b, image.NewRGBA(image.Rect(0, 0, w, h))); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+func TestLoadGridAndTrain(t *testing.T) {
+	dir := setDir(t, map[string]string{"a.png": png(t, 4, 2), "b.png": png(t, 3, 3), "s.yaml": `scenes:
+  - name: tiles
+    layout: grid
+    images: [a.png, b.png]
+    n: 4
+    tiles: mixed
+    bars: 8
+  - name: one-image-mixed
+    layout: grid
+    images: [a.png]
+    tiles: mixed
+    bars: 8
+  - name: grid-defaults
+    layout: grid
+    images: [a.png]
+    bars: 8
+  - name: cars
+    layout: train
+    images: [a.png, b.png]
+    copies: 12
+    beats: 2
+    vanish: 0.8
+    bars: 8
+  - name: train-defaults
+    layout: train
+    images: [a.png]
+    bars: 8
+`})
+	s, err := Load(filepath.Join(dir, "s.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sc := s.Scenes[0]; sc.Layout != Grid || sc.GridN != 4 || sc.Tiles != Mixed {
+		t.Errorf("grid: %+v", sc)
+	}
+	if sc := s.Scenes[1]; sc.Tiles != Same {
+		t.Errorf("mixed tiles of one image should be the same, got %q", sc.Tiles)
+	}
+	if sc := s.Scenes[2]; sc.GridN != DefaultGridN || sc.Tiles != Same {
+		t.Errorf("grid defaults: n %d, tiles %q", sc.GridN, sc.Tiles)
+	}
+	tr := s.Scenes[3].Train
+	if tr.Copies != 12 || tr.Beats != 2 || tr.Vanish != 0.8 || tr.FOV != layout.DefaultTrainOptions().FOV {
+		t.Errorf("train: %+v", tr)
+	}
+	if got := s.Scenes[3].Aspects; len(got) != 2 || got[0] != 2 || got[1] != 1 {
+		t.Errorf("train aspects: %v, want [2 1]", got)
+	}
+	if err := s.Scenes[4].Train.Validate(); err != nil || s.Scenes[4].Train.Copies != layout.DefaultTrainOptions().Copies {
+		t.Errorf("train defaults: %+v, %v", s.Scenes[4].Train, err)
+	}
+	for i, want := range []bool{false, false, false, false, false} {
+		if got := Live(s.Scenes[i].Layout); got != want {
+			t.Errorf("Live(%q) = %v", s.Scenes[i].Layout, got)
+		}
+	}
+	if !Live(Single) || !Live(Layers) {
+		t.Error("single and layers play live")
 	}
 }
 

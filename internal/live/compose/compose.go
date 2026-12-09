@@ -115,8 +115,12 @@ func renderScene(bg color.RGBA, sc Scene, a *assets.Assets, rng *rand.Rand) *ima
 	canvas := image.NewRGBA(image.Rect(0, 0, a.W, a.H))
 	draw.Draw(canvas, canvas.Bounds(), image.NewUniform(bg), image.Point{}, draw.Src)
 	for _, l := range sc.Frame.Layers {
-		placed := modulate(a.Images[sc.Index][l.Image], l.Gain, l.Alpha)
-		drawQuad(canvas, placed, l.Quad)
+		placed := modulate(a.Mip(sc.Index, l.Image, l.Quad.Height), l.Gain, l.Alpha)
+		dst := canvas
+		if l.Clip != nil {
+			dst = clip(canvas, *l.Clip)
+		}
+		drawQuad(dst, placed, l.Quad)
 	}
 	img := look.Blur(canvas, sc.Frame.Look)
 	if sc.TextAlpha > 0 {
@@ -127,8 +131,17 @@ func renderScene(bg color.RGBA, sc Scene, a *assets.Assets, rng *rand.Rand) *ima
 	return look.Grade(img, sc.Frame.Look, rng)
 }
 
-// drawQuad draws src (the output's size) scaled and moved to q, and
-// mirrored as q says, over dst.
+// clip is the part of img inside r, its edges rounded to whole pixels
+// (so a grid's tiles meet with neither a gap nor an overlap), sharing img's
+// pixels.
+func clip(img *image.RGBA, r scene.Rect) *image.RGBA {
+	px := image.Rect(int(math.Round(r.Left)), int(math.Round(r.Top)),
+		int(math.Round(r.Left+r.Width)), int(math.Round(r.Top+r.Height)))
+	return img.SubImage(px).(*image.RGBA)
+}
+
+// drawQuad draws src scaled and moved to q, and mirrored as q says, over
+// dst (within dst's bounds).
 func drawQuad(dst, src *image.RGBA, q scene.Quad) {
 	sx := q.Width / float64(src.Bounds().Dx())
 	sy := q.Height / float64(src.Bounds().Dy())

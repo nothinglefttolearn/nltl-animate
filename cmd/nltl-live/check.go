@@ -36,6 +36,9 @@ func check(w io.Writer, path string) error {
 	if err != nil {
 		return err
 	}
+	if err := notLive(s); err != nil {
+		return err
+	}
 	p := func(format string, args ...any) { _, _ = fmt.Fprintf(w, format, args...) }
 
 	images := 0
@@ -97,6 +100,21 @@ func check(w io.Writer, path string) error {
 	p("one pass is at least %s at %.0f BPM (longer while waiting for phrases)\n", clockTime(float64(bars*4)*60/mid), mid)
 	p("ok\n")
 	return nil
+}
+
+// notLive reports every scene with a layout nltl-live can't play yet (grid
+// and train), or nil. The Set file takes them, and `still` draws them.
+func notLive(s *set.Set) error {
+	var errs []string
+	for _, sc := range s.Scenes {
+		if !set.Live(sc.Layout) {
+			errs = append(errs, fmt.Sprintf("scene %q: nltl-live can't play %s yet (\"nltl-live still\" shows it)", sc.Name, sc.Layout))
+		}
+	}
+	if len(errs) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%s:\n  - %s", s.Path, strings.Join(errs, "\n  - "))
 }
 
 func plural(n int, noun string) string {

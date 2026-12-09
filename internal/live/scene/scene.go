@@ -75,29 +75,37 @@ func FreeMotion(m motion.Motion) motion.Motion {
 	return m
 }
 
-// Layer is one image drawn in a frame: which of the scene's images (each
-// fitted to the output first), where (a reframe draws it larger, and a flip
-// mirrored), how opaque, and its shade (a gain on its brightness, 1 for
-// none).
+// Layer is one image drawn in a frame: which of the scene's images, where
+// (a reframe draws it larger, and a flip mirrored), how opaque, and its
+// shade (a gain on its brightness, 1 for none). Clip, if not nil, is the
+// only part of the output it may cover: a grid's tile, a train's car.
 type Layer struct {
 	Image int
 	Quad  Quad
 	Alpha float64
 	Gain  float64
+	Clip  *Rect
 }
 
 // Quad is where an image's corners go, in output pixels: its top-left
 // corner and size, and whether it is mirrored left to right (FlipX) or
-// upside down (FlipY) within that rectangle. The image itself is fitted to
-// the output size first.
+// upside down (FlipY) within that rectangle. The whole image goes there,
+// whatever its size: single and layers fit their images to the output
+// first, grid to a tile, and train keeps their shapes.
 type Quad struct {
 	Left, Top, Width, Height float64
 	FlipX, FlipY             bool
 }
 
+// Rect is a rectangle of the output, in pixels.
+type Rect struct {
+	Left, Top, Width, Height float64
+}
+
 // Show is q for appearance a of the image: a's view of it, flipped, fills
-// q, and the rest of the image lies outside q. Images fill the output, and q
-// always covers it, so nothing outside q is seen.
+// q, and the rest of the image lies outside q. Images in single and layers
+// fill the output, and q always covers it, so nothing outside q is seen;
+// grid and train clip it (Layer.Clip).
 func (q Quad) Show(a motion.Appearance) Quad {
 	l, t, w, h := a.Place(q.Left, q.Top, q.Width, q.Height)
 	return Quad{Left: l, Top: t, Width: w, Height: h, FlipX: q.FlipX != a.FlipX, FlipY: q.FlipY != a.FlipY}
@@ -121,6 +129,8 @@ type Player struct {
 	osc      Oscillators
 	variety  motion.Variety
 	order    *order
+	tiles    *tiles
+	track    *layout.TrainTrack
 	start    float64
 	lastBeat float64
 	started  bool
@@ -130,13 +140,17 @@ type Player struct {
 
 // NewPlayer plays sc.
 func NewPlayer(sc set.Scene) *Player {
-	return &Player{
+	p := &Player{
 		scene:   sc,
 		variety: sc.Motion.Variety(sc.Seed),
 		order:   newOrder(len(sc.Images), sc.Seed),
 
 		intensity: 1,
 	}
+	if sc.Layout == set.Grid && sc.Tiles == set.Mixed {
+		p.tiles = &tiles{dealer: layout.NewMosaicDealer(len(sc.Images), sc.GridN*sc.GridN, sc.Seed)}
+	}
+	return p
 }
 
 // SetIntensity scales the motion's strengths from the next Frame on: 1 is
@@ -177,20 +191,117 @@ func (p *Player) Frame(s clock.State, w, h int) Frame {
 			pose := m.PoseFromTurns(p.osc.Turns(layout.LayerPhase(i, n, p.scene.Spread)), w, h)
 			f.Layers = append(f.Layers, p.layer(i, i, Place(pose, w, h)))
 		}
+	case set.Grid:
+		f.Layers = p.grid(m, turns, s, w, h)
+	case set.Train:
+		f.Layers = p.train(m.PoseFromTurns(turns, w, h), s.Beat-p.start, w, h)
 	default: // single
 		q := Place(m.PoseFromTurns(turns, w, h), w, h)
-		beat := s.Beat - p.start
-		k := int(math.Floor(beat / p.scene.HoldBeats))
+		k, fade := p.step(s)
 		cur := p.layer(p.order.at(k), k, q)
-		// A switch cuts in locked time and dissolves over a beat in free
-		// time, in proportion as the clock goes free.
-		if into := beat - float64(k)*p.scene.HoldBeats; k > 0 && into < s.FreeWeight {
+		if fade < 1 {
 			f.Layers = append(f.Layers, p.layer(p.order.at(k-1), k-1, q))
-			cur.Alpha = into / s.FreeWeight
+			cur.Alpha = fade
 		}
 		f.Layers = append(f.Layers, cur)
 	}
 	return f
+}
+
+// step is which switch of hold_beats the scene is at (from 0), and how far
+// into it the dissolve from the one before has gone: a switch cuts in
+// locked time (1 at once) and dissolves over a beat in free time, in
+// proportion as the clock goes free.
+func (p *Player) step(s clock.State) (k int, fade float64) {
+	beat := s.Beat - p.start
+	k = int(math.Floor(beat / p.scene.HoldBeats))
+	if into := beat - float64(k)*p.scene.HoldBeats; k > 0 && into < s.FreeWeight {
+		return k, into / s.FreeWeight
+	}
+	return k, 1
+}
+
+// grid is the grid's tiles, row by row: each its image at the tile's size,
+// moving with the motion at that size (as nltl-animate moves a tile), and
+// cut off at its edges. Every tile is its own appearance at every switch,
+// as in layout.Mosaic.
+func (p *Player) grid(m motion.Motion, turns motion.Turns, s clock.State, w, h int) []Layer {
+	n := p.scene.GridN
+	tw, th := float64(w)/float64(n), float64(h)/float64(n)
+	pose := m.PoseFromTurns(turns, int(math.Round(tw)), int(math.Round(th)))
+	k, fade := p.step(s)
+	tile := func(k, t int, cell Rect) Layer {
+		image := p.order.at(k)
+		if p.tiles != nil {
+			image = p.tiles.at(k)[t]
+		}
+		l := p.layer(image, k*n*n+t, placeIn(pose, cell))
+		l.Clip = &cell
+		return l
+	}
+	layers := make([]Layer, 0, 2*n*n)
+	for t := range n * n {
+		cell := Rect{Left: float64(t%n) * tw, Top: float64(t/n) * th, Width: tw, Height: th}
+		if fade < 1 {
+			layers = append(layers, tile(k-1, t, cell))
+		}
+		cur := tile(k, t, cell)
+		cur.Alpha = fade
+		layers = append(layers, cur)
+	}
+	return layers
+}
+
+// train is the train's cars, far to near, beats after the scene started:
+// one passes every Train.Beats beats. The motion moves the whole train,
+// as nltl-animate moves its frame: each car's rectangle on the frame goes
+// where the pose puts the frame.
+func (p *Player) train(pose motion.Pose, beats float64, w, h int) []Layer {
+	tw, th := 0, 0
+	if p.track != nil {
+		tw, th = p.track.Size()
+	}
+	if tw != w || th != h { // the first frame, or a new size
+		opts := p.scene.Train
+		opts.Variety, opts.Seed = p.variety, p.scene.Seed // as nltl-animate gives its train
+		track, err := layout.NewTrainTrack(p.scene.Aspects, w, h, opts)
+		if err != nil {
+			return nil // the Set checked the options and images when loading
+		}
+		p.track = track
+	}
+	frame := Place(pose, w, h)
+	sx, sy := frame.Width/float64(w), frame.Height/float64(h)
+	var layers []Layer
+	for _, c := range p.track.Cars(p.track.Traveled(max(0, beats) / p.scene.Train.Beats)) {
+		clip := Rect{Left: frame.Left + c.Left*sx, Top: frame.Top + c.Top*sy, Width: c.Width * sx, Height: c.Height * sy}
+		a := c.Look.Scale(p.intensity)
+		q := Quad{Left: clip.Left, Top: clip.Top, Width: clip.Width, Height: clip.Height}.Show(a)
+		layers = append(layers, Layer{Image: c.Image, Quad: q, Alpha: c.Alpha, Gain: a.Gain, Clip: &clip})
+	}
+	return layers
+}
+
+// tiles is a mixed grid's image for each tile at each switch, dealt as
+// layout.MosaicSequence deals them for the same seed. Only the switches
+// still needed are kept.
+type tiles struct {
+	dealer *layout.MosaicDealer
+	first  int     // the switch steps[0] is
+	steps  [][]int // from first on
+}
+
+// at is switch k's images, tile by tile. k never goes back more than one
+// switch from the furthest asked for.
+func (t *tiles) at(k int) []int {
+	for t.first+len(t.steps) <= k {
+		t.steps = append(t.steps, t.dealer.Next())
+	}
+	if drop := len(t.steps) - 2; drop > 0 && k >= t.first+drop {
+		t.steps = t.steps[drop:]
+		t.first += drop
+	}
+	return t.steps[max(0, k-t.first)]
 }
 
 // order is the single layout's image for each appearance: a random one,
@@ -230,11 +341,16 @@ func (o *order) at(k int) int {
 // at (w/2+X, h/2+Y) of the image, magnified by Zoom, fills the frame (as
 // layout.Layers draws it, and as motion.MoveFilter crops).
 func Place(pose motion.Pose, w, h int) Quad {
-	fw, fh := float64(w), float64(h)
+	return placeIn(pose, Rect{Width: float64(w), Height: float64(h)})
+}
+
+// placeIn is Place for an image fitted to r, moving within it (pose
+// measured at r's size).
+func placeIn(pose motion.Pose, r Rect) Quad {
 	return Quad{
-		Left:   fw/2 - pose.Zoom*(fw/2+pose.X),
-		Top:    fh/2 - pose.Zoom*(fh/2+pose.Y),
-		Width:  fw * pose.Zoom,
-		Height: fh * pose.Zoom,
+		Left:   r.Left + r.Width/2 - pose.Zoom*(r.Width/2+pose.X),
+		Top:    r.Top + r.Height/2 - pose.Zoom*(r.Height/2+pose.Y),
+		Width:  r.Width * pose.Zoom,
+		Height: r.Height * pose.Zoom,
 	}
 }

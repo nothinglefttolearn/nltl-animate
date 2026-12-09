@@ -28,6 +28,23 @@ func Load(path string) (image.Image, error) {
 	return img, nil
 }
 
+// Aspect is the width / height of the image at path, from its header only.
+func Aspect(path string) (float64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = f.Close() }() // read-only: a close error cannot lose data
+	c, _, err := image.DecodeConfig(f)
+	if err != nil {
+		return 0, fmt.Errorf("decoding %s: %w", path, err)
+	}
+	if c.Width < 1 || c.Height < 1 {
+		return 0, fmt.Errorf("%s is empty", path)
+	}
+	return float64(c.Width) / float64(c.Height), nil
+}
+
 // ToRGBA converts img to a premultiplied *image.RGBA whose bounds start at 0,0.
 func ToRGBA(img image.Image) *image.RGBA {
 	b := img.Bounds()

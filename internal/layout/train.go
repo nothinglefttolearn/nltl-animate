@@ -119,27 +119,97 @@ const fadeInFraction = 0.15
 // the cars go through them in passes, each image once per pass in a new
 // random order (see imageFor), so a different image passes on every step and
 // images made in batches don't line up with their look-alikes. It implements
-// ffmpeg.FrameSource.
+// ffmpeg.FrameSource. Where the cars are is its TrainTrack's; Train adds the
+// images and the time.
+type Train struct {
+	*TrainTrack
+	imgs []trainImage
+
+	velocity float64 // world units per second
+}
+
+// TrainTrack is a train without its images: where every car is and which
+// image it shows, for a given distance traveled. nltl-animate's Train moves
+// it by time; nltl-live moves it by beats.
 //
 // World space: pinhole camera at the origin looking down +z, x right, y down.
 // Each copy is a camera-facing billboard 1 unit tall and as wide as its
 // image's aspect ratio. All copies share the inner (right) edge x = innerX,
 // so images of different shapes still line up along the track.
-type Train struct {
-	w, h int
-	opts TrainOptions
-	imgs []trainImage
+type TrainTrack struct {
+	w, h    int
+	opts    TrainOptions
+	aspects []float64 // each image's width / height
 
-	aspect   float64 // widest image's width / height; sets the track offset
-	focal    float64 // pixels per world unit at z = 1
-	cx       float64 // screen x of the vanishing point (lens shift)
-	innerX   float64 // x of every copy's inner (right) edge
-	near     float64 // depth at which a copy wraps to the back
-	length   float64 // track length in depth: Copies * Spacing
-	velocity float64 // world units per second
+	aspect float64 // widest image's width / height; sets the track offset
+	focal  float64 // pixels per world unit at z = 1
+	cx     float64 // screen x of the vanishing point (lens shift)
+	innerX float64 // x of every copy's inner (right) edge
+	near   float64 // depth at which a copy wraps to the back
+	length float64 // track length in depth: Copies * Spacing
 
 	shadePeriod int // cars per loop, so the appearances repeat with it; 0 = no loop
 	passes      int // image passes per loop, so the orders repeat with it; 0 = no loop
+}
+
+// NewTrainTrack lays out a track for images of the given aspect ratios
+// (width / height) on a w x h frame. opts.LoopFrames and the speed are not
+// its concern: the caller says how far the train has traveled.
+func NewTrainTrack(aspects []float64, w, h int, opts TrainOptions) (*TrainTrack, error) {
+	if err := opts.Validate(); err != nil {
+		return nil, err
+	}
+	if len(aspects) == 0 {
+		return nil, errors.New("train: no images")
+	}
+	t := &TrainTrack{w: w, h: h, opts: opts, aspects: aspects}
+	for _, a := range aspects {
+		t.aspect = max(t.aspect, a)
+	}
+	t.focal = float64(w) / 2 / math.Tan(opts.FOV*math.Pi/360)
+	t.cx = opts.Vanish * float64(w)
+	gap := opts.Offset * t.aspect
+	t.innerX = -gap
+
+	// A copy's inner (right) edge is at x = -gap. It is off the left of the
+	// screen once cx - focal*gap/z < 0, i.e. z < focal*gap/cx. Wrap a
+	// little closer than that so nothing visible ever pops.
+	t.near = 0.9 * t.focal * gap / t.cx
+	t.length = float64(opts.Copies) * opts.Spacing
+	return t, nil
+}
+
+// Traveled is how far the train has gone after passed cars went by: the
+// distance to give Cars.
+func (t *TrainTrack) Traveled(passed float64) float64 {
+	return passed * t.opts.Spacing
+}
+
+// TrainCar is one car as it shows on the frame: which image, its
+// appearance, the rectangle it fills (a's view of the image fills it; the
+// rest is cut off at its edges) and how opaque it is, fog included.
+type TrainCar struct {
+	Image                    int
+	Look                     motion.Appearance
+	Left, Top, Width, Height float64
+	Alpha                    float64
+}
+
+// Cars is every car that shows after the train has traveled the given
+// distance (see Traveled), far to near (draw order).
+func (t *TrainTrack) Cars(traveled float64) []TrainCar {
+	var cars []TrainCar
+	for _, c := range t.copiesAt(traveled) {
+		if c.alpha <= 0 {
+			continue
+		}
+		left, top, width, height := t.screenRect(c.z, t.aspects[c.img])
+		if left+width < 0 || left > float64(t.w) || height < 0.5 {
+			continue
+		}
+		cars = append(cars, TrainCar{Image: c.img, Look: c.look, Left: left, Top: top, Width: width, Height: height, Alpha: c.alpha})
+	}
+	return cars
 }
 
 // trainImage is one image on the train, ready to draw.
@@ -158,39 +228,29 @@ func NewTrain(imgs []image.Image, w, h int, opts TrainOptions) (*Train, error) {
 		return nil, errors.New("train: no images")
 	}
 
-	t := &Train{w: w, h: h, opts: opts, imgs: make([]trainImage, len(imgs))}
 	srcs := make([]*image.RGBA, len(imgs))
+	aspects := make([]float64, len(imgs))
 	for i, img := range imgs {
 		src := frames.ToRGBA(img)
 		if src.Bounds().Dx() < 1 || src.Bounds().Dy() < 1 {
 			return nil, fmt.Errorf("train: image %d is empty", i+1)
 		}
 		srcs[i] = src
-		t.imgs[i].aspect = float64(src.Bounds().Dx()) / float64(src.Bounds().Dy())
-		t.aspect = max(t.aspect, t.imgs[i].aspect)
+		aspects[i] = float64(src.Bounds().Dx()) / float64(src.Bounds().Dy())
 	}
-
-	t.focal = float64(w) / 2 / math.Tan(opts.FOV*math.Pi/360)
-	t.cx = opts.Vanish * float64(w)
-	gap := opts.Offset * t.aspect
-	t.innerX = -gap
-
-	// A copy's inner (right) edge is at x = -gap. It is off the left of the
-	// screen once cx - focal*gap/z < 0, i.e. z < focal*gap/cx. Wrap a
-	// little closer than that so nothing visible ever pops.
-	t.near = 0.9 * t.focal * gap / t.cx
-	t.length = float64(opts.Copies) * opts.Spacing
+	track, err := NewTrainTrack(aspects, w, h, opts)
+	if err != nil {
+		return nil, err
+	}
+	t := &Train{TrainTrack: track, imgs: make([]trainImage, len(imgs))}
 
 	// No copy is ever drawn taller than it is at the near plane, so mip
 	// levels above that size would never be sampled. Dropping them keeps
 	// many large images from piling up in memory.
 	maxHeight := t.focal / t.near
 	for i, src := range srcs {
-		mips := mipChain(src)
-		for len(mips) > 1 && float64(mips[1].Bounds().Dy()) >= maxHeight {
-			mips = mips[1:]
-		}
-		t.imgs[i].mips = mips
+		t.imgs[i].mips = TrimMips(MipChain(src), maxHeight)
+		t.imgs[i].aspect = aspects[i]
 	}
 
 	perSecond := opts.PassesPerSecond()
@@ -208,7 +268,20 @@ func NewTrain(imgs []image.Image, w, h int, opts TrainOptions) (*Train, error) {
 	return t, nil
 }
 
-func (t *Train) Size() (int, int) { return t.w, t.h }
+// MaxCarHeight is the tallest a car is ever drawn, in pixels: at the near
+// plane. Mip levels taller than that are never sampled (see TrimMips).
+func (t *TrainTrack) MaxCarHeight() float64 { return t.focal / t.near }
+
+// TrimMips drops the levels of chain (see MipChain) that nothing as tall as
+// maxHeight or less would sample, keeping at least one.
+func TrimMips(chain []*image.RGBA, maxHeight float64) []*image.RGBA {
+	for len(chain) > 1 && float64(chain[1].Bounds().Dy()) >= maxHeight {
+		chain = chain[1:]
+	}
+	return chain
+}
+
+func (t *TrainTrack) Size() (int, int) { return t.w, t.h }
 
 // copyState is one copy's depth, opacity, image and appearance at a moment
 // in time.
@@ -221,12 +294,18 @@ type copyState struct {
 
 // copies returns every copy at time sec, sorted far to near (draw order).
 func (t *Train) copies(sec float64) []copyState {
+	return t.copiesAt(sec * t.velocity)
+}
+
+// copiesAt returns every copy once the train has traveled the given
+// distance, sorted far to near (draw order).
+func (t *TrainTrack) copiesAt(traveled float64) []copyState {
 	cs := make([]copyState, t.opts.Copies)
 	for k := range cs {
 		// d is the distance from the wrap point; it shrinks as time passes.
 		// wraps counts how often this copy has gone round (negative, since
 		// d decreases), which identifies the car on an endless train.
-		p := float64(k)*t.opts.Spacing - sec*t.velocity
+		p := float64(k)*t.opts.Spacing - traveled
 		wraps := math.Floor(p / t.length)
 		d := p - wraps*t.length
 		if d >= t.length { // floating-point edge
@@ -252,8 +331,8 @@ func (t *Train) copies(sec float64) []copyState {
 // pass shows every image once, in its own random order, and no image is on
 // two cars in a row, not even where one pass meets the next. In a loop the
 // passes repeat with it. The same seed always gives the same order.
-func (t *Train) imageFor(n int) int {
-	nImages := len(t.imgs)
+func (t *TrainTrack) imageFor(n int) int {
+	nImages := len(t.aspects)
 	pass, pos := floorDiv(n, nImages), posMod(n, nImages)
 	order := t.passOrder(pass)
 	// A pass can start with the image that ended the pass before; swap its
@@ -269,19 +348,19 @@ func (t *Train) imageFor(n int) int {
 
 // passOrder is the shuffled image order of one pass, before imageFor's
 // repair at its start.
-func (t *Train) passOrder(pass int) []int {
-	if len(t.imgs) <= 2 {
+func (t *TrainTrack) passOrder(pass int) []int {
+	if len(t.aspects) <= 2 {
 		pass = 0 // two images can only alternate: keep one order
 	} else if t.passes > 0 {
 		pass = posMod(pass, t.passes)
 	}
 	r := rand.New(rand.NewPCG(t.opts.Seed, uint64(int64(pass))^0x747261696e)) //nolint:gosec // visual randomness, not security
-	return r.Perm(len(t.imgs))
+	return r.Perm(len(t.aspects))
 }
 
 // screenRect projects a copy of the given aspect ratio at depth z to pixel
 // coordinates.
-func (t *Train) screenRect(z, aspect float64) (left, top, width, height float64) {
+func (t *TrainTrack) screenRect(z, aspect float64) (left, top, width, height float64) {
 	s := t.focal / z
 	width, height = aspect*s, s
 	left = t.cx + (t.innerX-aspect)*s
@@ -293,30 +372,23 @@ func (t *Train) screenRect(z, aspect float64) (left, top, width, height float64)
 func (t *Train) RenderFrame(dst *image.RGBA, i int) {
 	fillRGBA(dst, t.opts.BG)
 	sec := float64(i) / video.FPS
-	for _, c := range t.copies(sec) {
-		if c.alpha <= 0 {
-			continue
-		}
-		img := &t.imgs[c.img]
-		left, top, width, height := t.screenRect(c.z, img.aspect)
-		if left+width < 0 || left > float64(t.w) || height < 0.5 {
-			continue
-		}
+	for _, c := range t.Cars(sec * t.velocity) {
 		// The mip for the whole image, which a reframe shows larger.
-		mip := img.mipFor(height / c.look.View.H)
-		drawAppearance(dst, mip, c.look, left, top, width, height, c.alpha)
+		mip := MipFor(t.imgs[c.Image].mips, c.Height/c.Look.View.H)
+		drawAppearance(dst, mip, c.Look, c.Left, c.Top, c.Width, c.Height, c.Alpha)
 	}
 }
 
-// mipFor picks the smallest mip level at least as tall as the target, so
-// bilinear sampling never minifies by more than 2x (which would shimmer).
-func (ti *trainImage) mipFor(height float64) *image.RGBA {
-	for i := len(ti.mips) - 1; i > 0; i-- {
-		if float64(ti.mips[i].Bounds().Dy()) >= height {
-			return ti.mips[i]
+// MipFor picks the smallest level of mips (largest first) at least height
+// tall, so bilinear sampling never minifies by more than 2x (which would
+// shimmer).
+func MipFor(mips []*image.RGBA, height float64) *image.RGBA {
+	for i := len(mips) - 1; i > 0; i-- {
+		if float64(mips[i].Bounds().Dy()) >= height {
+			return mips[i]
 		}
 	}
-	return ti.mips[0]
+	return mips[0]
 }
 
 // WriteFrames renders frames in parallel and writes them in order.
@@ -324,9 +396,9 @@ func (t *Train) WriteFrames(w io.Writer, n int) error {
 	return writeParallel(w, n, t.w, t.h, t.RenderFrame)
 }
 
-// mipChain returns src followed by successive 2x box-filtered halvings,
+// MipChain returns src followed by successive 2x box-filtered halvings,
 // down to about 16 px tall.
-func mipChain(src *image.RGBA) []*image.RGBA {
+func MipChain(src *image.RGBA) []*image.RGBA {
 	chain := []*image.RGBA{src}
 	for cur := src; cur.Bounds().Dx() >= 2 && cur.Bounds().Dy() >= 32; {
 		cur = halve(cur)

@@ -115,6 +115,9 @@ func (o *playOptions) resolve() error {
 	if err != nil {
 		return err
 	}
+	if err := notLive(s); err != nil {
+		return err
+	}
 	o.set = s
 	return nil
 }

@@ -296,6 +296,8 @@ nltl-live play    set.yaml [--input NAME] [--display N]   # live
 
 A Set is a YAML file listing scenes, each a layout with its images, a grade and a motion (named as in nltl-animate, custom ones from the same `nltl.yaml`), shown for a number of bars. Scenes change on phrase boundaries (every 16 bars by default) with a crossfade, and a short text (the act's name, say) comes round every so often. [docs/examples/live/gig.yaml](examples/live/gig.yaml) is a commented example using every option. [The Set file](live.md#the-set-file) lists them all with their defaults.
 
+A scene can be any of nltl-animate's layouts, with its settings under the flags' names (`n` and `tiles` for grid; `copies`, `spacing`, `beats`, `offset`, `fov`, `vanish` and `fog` for train). nltl-live doesn't play grid and train yet: `check` and `play` name those scenes and stop, but `still` shows them.
+
 Until the beat is found, and whenever it's lost (a breakdown, an ambient intro), the scenes keep moving in *free time*: a loose tempo that drifts around `free_bpm`. Once the tracker is confident, they lock to the beat. Breath, pulse and image switching land on it, and scene changes on phrases.
 
 ### Rehearsing
