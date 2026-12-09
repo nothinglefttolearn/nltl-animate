@@ -48,9 +48,12 @@ type Snapshot struct {
 	Factor           float64
 	Tapped, HalfBeat bool
 
-	// Source is where the audio comes from; Position how far into it.
-	Source   string
-	Position float64
+	// Source is where the audio comes from (a recording or an input);
+	// Position how far into it. InputLost is true while a live input is
+	// lost and being looked for.
+	Source    string
+	Position  float64
+	InputLost bool
 	// Level is the loudness of the last half second (RMS).
 	Level float64
 
@@ -73,6 +76,7 @@ const (
 
 var (
 	amber = lipgloss.NewStyle().Foreground(lipgloss.Color("3")) // the terminal's own yellow
+	red   = lipgloss.NewStyle().Foreground(lipgloss.Color("1")) // and red
 	bold  = lipgloss.NewStyle().Bold(true)
 	faint = lipgloss.NewStyle().Faint(true)
 )
@@ -102,7 +106,11 @@ func View(s Snapshot, recent []float64, now time.Time, width int) string {
 	line("        %-22s %-36s %s", "next: "+orDash(s.Next), when(s), hold)
 
 	line(" %s  %s", bold.Render("CLOCK"), clockLine(s))
-	line(" %s  %-22s %s", bold.Render("AUDIO"), filepath.Base(s.Source)+" at "+minutes(s.Position), "level "+meter(recent))
+	if s.InputLost {
+		line(" %s  %s", bold.Render("AUDIO"), red.Render(filepath.Base(s.Source)+" LOST: looking for it every 2 s"))
+	} else {
+		line(" %s  %-22s %s", bold.Render("AUDIO"), filepath.Base(s.Source)+" at "+minutes(s.Position), "level "+meter(recent))
+	}
 
 	text := "no text"
 	switch {
@@ -171,7 +179,10 @@ func clockLine(s Snapshot) string {
 	}
 	parts = append(parts, fmt.Sprintf("confidence %4.1f %s", s.Contrast, bar(s.Contrast/10, 10)), fmt.Sprintf("bar %.1f", s.Bar))
 	out := strings.Join(parts, "  ")
-	if s.Mode == clock.Coasting {
+	switch {
+	case s.InputLost:
+		return red.Render(out)
+	case s.Mode == clock.Coasting:
 		return amber.Render(out)
 	}
 	return out

@@ -1,8 +1,9 @@
 // Command nltl-live plays nltl-animate's layouts, grades and motions live,
 // following the music from a DJ mixer. It is being built in milestones (see
-// docs/live.md): so far it rehearses a Set against a recording, with live
-// controls (`play`), and checks Sets, renders stills and shows how the beat
-// tracker follows a recording (`check`, `still`, `track`).
+// docs/live.md): so far it plays a Set live from an audio input, or
+// rehearses it against a recording, with live controls (`play`), lists the
+// inputs and displays (`devices`), checks Sets, renders stills and shows how
+// the beat tracker follows a recording (`check`, `still`, `track`).
 package main
 
 import (
@@ -41,12 +42,12 @@ func newRootCmd() *cobra.Command {
 images, a grade and a motion, as in nltl-animate) fullscreen, in time with
 the audio coming from a DJ mixer.
 
-Still being built: so far it rehearses a Set against a recording ("play
---audio"), with live input and the gig's fullscreen to come. See
-docs/live.md for the plan.`,
+Still being built: it plays a Set live ("play"), or rehearses it against a
+recording ("play --audio"); restarting by itself after a crash is to come.
+See docs/live.md for the plan.`,
 		Version:       buildVersion(),
 		SilenceErrors: false,
 	}
-	root.AddCommand(checkCmd(), playCmd(), stillCmd(), trackCmd())
+	root.AddCommand(checkCmd(), devicesCmd(), playCmd(), stillCmd(), trackCmd())
 	return root
 }

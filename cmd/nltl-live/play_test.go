@@ -39,7 +39,8 @@ func TestPlayResolve(t *testing.T) {
 		o       playOptions
 		wantErr string
 	}{
-		{playOptions{setPath: setPath}, "--audio is required"},
+		{playOptions{audio: audio, input: "2i2", setPath: setPath}, "--input is for playing live"},
+		{playOptions{setPath: setPath, display: -1}, "--display must be 1 or more"},
 		{playOptions{audio: "nope.wav", setPath: setPath}, "nope.wav"},
 		{playOptions{audio: audio, setPath: "nope.yaml"}, "nope.yaml"},
 	} {
@@ -57,5 +58,40 @@ func TestIsTerminal(t *testing.T) {
 	defer func() { _ = f.Close() }()
 	if isTerminal(f) {
 		t.Error("a file is not a terminal")
+	}
+}
+
+func TestPlayLive(t *testing.T) {
+	setPath := demoSet(t, "")
+	o := playOptions{setPath: setPath, input: "2i2", display: 2}
+	if err := o.resolve(); err != nil || !o.live() {
+		t.Errorf("live: %v, %v", o.live(), err)
+	}
+}
+
+func TestChooseDisplay(t *testing.T) {
+	for _, c := range []struct {
+		n, display int
+		live       bool
+		want       int
+		err        string
+	}{
+		{2, 0, true, 1, ""},   // live: the last, the projector
+		{2, 0, false, -1, ""}, // rehearsing: a window
+		{2, 1, true, 0, ""},
+		{1, 1, false, 0, ""},
+		{2, 3, true, -1, "no display 3: there are 2"},
+		{0, 0, true, -1, "no displays"},
+	} {
+		got, err := chooseDisplay(c.n, c.display, c.live)
+		if got != c.want || (err == nil) != (c.err == "") || err != nil && !strings.Contains(err.Error(), c.err) {
+			t.Errorf("%+v: %d, %v", c, got, err)
+		}
+	}
+}
+
+func TestCaffeinateArgs(t *testing.T) {
+	if got := strings.Join(caffeinateArgs(42), " "); got != "-dis -w 42" {
+		t.Errorf("caffeinate %s", got)
 	}
 }
