@@ -33,7 +33,7 @@ Non-goals (for v1; some are later phases):
 
 - Getting the tempo from the DJ gear (Ableton Link, MIDI clock, Pro DJ Link). Audio only.
 - Visuals driven by energy (`react`) or by musical events (a scene changing when a drop lands).
-- Train and grid layouts (grid in v1.1, train in v2).
+- Playing the train and grid layouts (grid in v1.1, train in v2). A Set already takes them, and `still` draws them, but `check` and `play` refuse a Set that has one.
 - Output to other video software (Syphon, NDI), recording the output, and more than one output.
 - Editing scenes during a gig. Sets are prepared ahead of time; hot reload only works when rehearsing.
 
@@ -125,6 +125,10 @@ Notes:
   - `bpm_range` [125, 145], `phrase_bars` 16, `crossfade_beats` 8, `free_bpm` 100, `wander` 25, `offset_ms` 0, `background` black, `end` loop;
   - text: `every_bars` 64, `bars` 4, `color` art.primary;
   - per scene: `layout` single, `hold_beats` 4 (live: a switch every bar, where nltl-animate switches every beat), `spread` 1, `grade` muted, `motion` steady, `seed` the scene's number, `fit` cover, `text` true. `bars` is required.
+- **Grid and train** take nltl-animate's settings, under its flags' names, and only on their own layout:
+  - grid: `n` (tiles per side, 1–12, default 3) and `tiles` (`same`, the default, or `mixed`; one image is always the same). `hold_beats` and `fit` work as in single. Tiles take the output's shape, so in 16:9 they are 16:9 too, each image cropped (or contained) to fill its tile. Each tile moves with the motion at its own size and is cut off at its edges, as nltl-animate moves its tiles.
+  - train: `copies`, `spacing`, `beats` (one car passes every so many beats), `offset`, `fov`, `vanish` and `fog`, with nltl-animate's defaults. The cars keep their images' shapes, so `fit` is refused; the fog fades into `background`. The motion moves the whole train, as nltl-animate moves its frame.
+  - nltl-live can't play them yet: `check` and `play` list every grid and train scene and stop. `still` draws them on the CPU.
 - Unknown keys and out-of-range values are rejected when loading, as in `nltl.yaml`. Every problem is reported at once, each naming its scene.
 
 ## Commands
@@ -281,7 +285,7 @@ Manual actions act on the clock too. None of them moves the beat position: they 
 
 - **Length:** a scene plays at least `bars` bars by the clock, then ends on the next phrase boundary (a multiple of `phrase_bars`, counted from the bar origin). In free time there are no phrases, so it ends after `bars` bars of the free clock.
 - **Change:** the next scene crossfades in over the incoming scene's `crossfade_beats` (else the Set's). The crossfade starts at the boundary.
-- **Image switching** in single works as in nltl-animate (every `hold_beats` beats, shuffled by `seed`, with each appearance getting its own shade, flip and reframe). It cuts in locked time and dissolves over about 1 beat in free time.
+- **Image switching** in single and grid works as in nltl-animate (every `hold_beats` beats, shuffled by `seed`, with each appearance getting its own shade, flip and reframe). It cuts in locked time and dissolves over about 1 beat in free time.
 - **End of the list:** `loop`, `shuffle` (a new order each time round, never repeating the last scene first) or `hold` (stay on the last scene).
 - **Text:** shows every `every_bars` bars, counted over the whole Set from the bar origin, so in locked time it lands on phrase boundaries. In free time it keeps the same rhythm on the free clock. It fades in and out over 1 beat within its `bars`. If it's due during a crossfade, it shows as soon as the crossfade ends (so at most the crossfade's beats late). That's needed because scene changes are phrase-aligned too: 32-bar scenes in 16-bar phrases change at bar 64, exactly when the text is due, every time, and skipping would mean never showing it. If the scene it would show on has `text: false`, or it's due during a blackout, it skips that turn, so it never turns up bars late. A scene change while it shows takes the text out with the outgoing scene. The `text` action shows it right away, even on a `text: false` scene, since pressing the key is a deliberate choice.
 - **Hold** stops the countdown. The current scene loops until hold is released, and then ends at the next phrase boundary (in free time, at once if its bars are up).
@@ -371,8 +375,8 @@ Each milestone ends with something runnable and is its own PR.
 | M4 | **Controls and status:** actions, keyboard in both windows, Bubble Tea status, intensity, ×2/÷2, tap, beat one, half beat, hold, blackout, next/previous | Every action works in rehearsal |
 | M5a | **Live:** live input without cgo (`--input`, ADR 0005), `devices`, fullscreen on a chosen display, reconnecting the input, the frames paced by the audio, caffeinate | A Set plays from the interface on the projector; unplugging and replugging the interface recovers |
 | M5b | **Gig-ready:** supervisor and resume, logs, preloading (the first scene first, the rest while playing), the guide's live section | 2-hour soak passes; one home "gig" through a mixer and the projector |
-| v1.1 | Grid layout (same and mixed tiles), MIDI mapping | |
-| v2 | Train, `react` (energy scaling the motion), Syphon output, phrase detection from energy | |
+| v1.1 | Grid layout (same and mixed tiles) on the GPU: the Set, the scene and the CPU drawing are done (each layer's clip), MIDI mapping | |
+| v2 | Train on the GPU (the Set, the scene and the CPU drawing are done, with the cars' sizes for distant ones), `react` (energy scaling the motion), Syphon output, phrase detection from energy | |
 
 M1 is the riskiest part and needs no graphics, so it comes first: if audio-only tracking turns out to be unreliable in a real room, that's worth knowing before building anything else.
 

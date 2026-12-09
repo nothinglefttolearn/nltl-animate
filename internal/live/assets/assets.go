@@ -9,12 +9,15 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"runtime"
 	"sync"
 
+	"golang.org/x/image/draw"
 	"golang.org/x/image/font/sfnt"
 
 	"github.com/nothinglefttolearn/nltl-animate/internal/frames"
+	"github.com/nothinglefttolearn/nltl-animate/internal/layout"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/set"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/text"
 )
@@ -22,8 +25,14 @@ import (
 // Assets are a Set's images and text at one output size.
 type Assets struct {
 	W, H int
-	// Images[scene][i] is scene's image i, fitted to W x H.
+	// Images[scene][i] is scene's image i, fitted to W x H (single,
+	// layers), to a tile (grid), or in its own shape no taller than a car
+	// ever is (train).
 	Images [][]*image.RGBA
+	// Mips[scene][i] is a train's image i at every size down to about 16
+	// pixels tall, halving, largest (Images[scene][i]) first; nil for the
+	// other layouts. Cars far away are drawn from the smaller ones.
+	Mips [][][]*image.RGBA
 	// Text is the Set's words in each color its scenes use (nil without a
 	// text).
 	Text map[color.RGBA]*image.RGBA
@@ -31,12 +40,30 @@ type Assets struct {
 
 // Bytes is about how much memory the images take.
 func (a *Assets) Bytes() int {
-	n := 0
-	for _, imgs := range a.Images {
-		n += len(imgs)
+	n := len(a.Text) * a.W * a.H * 4
+	for si, imgs := range a.Images {
+		for i, img := range imgs {
+			if si < len(a.Mips) && a.Mips[si] != nil {
+				for _, m := range a.Mips[si][i] {
+					n += len(m.Pix)
+				}
+				continue
+			}
+			if img != nil {
+				n += len(img.Pix)
+			}
+		}
 	}
-	n += len(a.Text)
-	return n * a.W * a.H * 4
+	return n
+}
+
+// Mip is scene's image i to draw height pixels tall: the smallest size at
+// least that tall (a train's), or the image itself.
+func (a *Assets) Mip(scene, i int, height float64) *image.RGBA {
+	if scene < len(a.Mips) && a.Mips[scene] != nil {
+		return layout.MipFor(a.Mips[scene][i], height)
+	}
+	return a.Images[scene][i]
 }
 
 // Load decodes and fits every image in s to w x h, in parallel, and renders
@@ -44,10 +71,18 @@ func (a *Assets) Bytes() int {
 // hears how many of the images are done, one call at a time. All failures
 // are reported at once.
 func Load(s *set.Set, w, h int, font *sfnt.Font, progress func(done, total int)) (*Assets, error) {
-	a := &Assets{W: w, H: h, Images: make([][]*image.RGBA, len(s.Scenes))}
+	a := &Assets{W: w, H: h, Images: make([][]*image.RGBA, len(s.Scenes)), Mips: make([][][]*image.RGBA, len(s.Scenes))}
 	err := load(s, w, h, font, 0, Loaded{
-		Text:     func(t map[color.RGBA]*image.RGBA) { a.Text = t },
-		Scene:    func(i int, imgs []*image.RGBA) { a.Images[i] = imgs },
+		Text: func(t map[color.RGBA]*image.RGBA) { a.Text = t },
+		Scene: func(i int, imgs []*image.RGBA) {
+			a.Images[i] = imgs
+			if s.Scenes[i].Layout == set.Train {
+				a.Mips[i] = make([][]*image.RGBA, len(imgs))
+				for j, img := range imgs {
+					a.Mips[i][j] = layout.MipChain(img)
+				}
+			}
+		},
 		Progress: progress,
 	})
 	if err != nil {
@@ -125,12 +160,8 @@ func load(s *set.Set, w, h int, font *sfnt.Font, first int, to Loaded) error {
 				sc := s.Scenes[j.scene]
 				img, err := frames.Load(sc.Images[j.i])
 				var fitted *image.RGBA
-				switch {
-				case err != nil:
-				case sc.Fit == set.Contain:
-					fitted = frames.Contain(img, w, h)
-				default:
-					fitted = frames.Cover(img, w, h)
+				if err == nil {
+					fitted, err = fit(sc, img, w, h)
 				}
 				mu.Lock()
 				if err != nil {
@@ -156,4 +187,33 @@ func load(s *set.Set, w, h int, font *sfnt.Font, first int, to Loaded) error {
 	close(work)
 	wg.Wait()
 	return errors.Join(errs...)
+}
+
+// fit is img as sc draws it on a w x h output: fitted to the output, or to
+// a grid's tile, or a train's car no taller than it is ever drawn (where
+// it passes closest).
+func fit(sc set.Scene, img image.Image, w, h int) (*image.RGBA, error) {
+	tw, th := w, h
+	switch sc.Layout {
+	case set.Grid:
+		tw, th = max(1, w/sc.GridN), max(1, h/sc.GridN)
+	case set.Train:
+		track, err := layout.NewTrainTrack(sc.Aspects, w, h, sc.Train)
+		if err != nil {
+			return nil, err
+		}
+		b := img.Bounds()
+		if float64(b.Dy()) <= track.MaxCarHeight() {
+			return frames.ToRGBA(img), nil
+		}
+		ch := int(math.Ceil(track.MaxCarHeight()))
+		cw := max(1, int(math.Round(float64(b.Dx())*float64(ch)/float64(b.Dy()))))
+		dst := image.NewRGBA(image.Rect(0, 0, cw, ch))
+		draw.CatmullRom.Scale(dst, dst.Bounds(), img, b, draw.Src, nil)
+		return dst, nil
+	}
+	if sc.Fit == set.Contain {
+		return frames.Contain(img, tw, th), nil
+	}
+	return frames.Cover(img, tw, th), nil
 }

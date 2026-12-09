@@ -20,16 +20,32 @@ import (
 	values "github.com/nothinglefttolearn/nltl-values/go"
 
 	"github.com/nothinglefttolearn/nltl-animate/internal/config"
+	"github.com/nothinglefttolearn/nltl-animate/internal/frames"
 	"github.com/nothinglefttolearn/nltl-animate/internal/grade"
+	"github.com/nothinglefttolearn/nltl-animate/internal/layout"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/beat"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/clock"
 	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
 )
 
-// Layouts the live tool can play so far.
+// Layouts a scene can have. nltl-live plays only single and layers so far
+// (Live); nltl-animate renders them all.
 const (
 	Single = "single"
 	Layers = "layers"
+	Grid   = "grid"
+	Train  = "train"
+)
+
+// Live reports whether nltl-live can play a scene with this layout yet.
+func Live(layout string) bool { return layout == Single || layout == Layers }
+
+// What a grid's tiles show.
+const (
+	// Same shows one image in every tile, switching together.
+	Same = "same"
+	// Mixed gives every tile its own image, all switching together.
+	Mixed = "mixed"
 )
 
 // How an image is fitted to the output before it moves.
@@ -81,10 +97,22 @@ type Scene struct {
 	Layout string
 	// Images are absolute paths, globs expanded, in order.
 	Images []string
-	// HoldBeats is how long single shows each image before switching.
+	// HoldBeats is how long single and grid show each image before
+	// switching.
 	HoldBeats float64
 	// Spread is how far apart in their cycles layers move (0–1).
-	Spread     float64
+	Spread float64
+	// GridN is a grid's tiles per side; Tiles is Same or Mixed (Same with
+	// a single image).
+	GridN int
+	Tiles string
+	// Train is a train's track: copies, spacing, beats per passing car,
+	// offset, field of view, vanishing point and fog. Its BG, Variety and
+	// Seed are left to whoever draws it.
+	Train layout.TrainOptions
+	// Aspects are a train's images' width / height, in the order of
+	// Images: its cars keep their shapes.
+	Aspects    []float64
 	Grade      grade.Grade
 	Motion     motion.Motion
 	FreeMotion motion.Motion
@@ -129,6 +157,15 @@ type sceneFile struct {
 	Images         []string `yaml:"images"`
 	HoldBeats      *float64 `yaml:"hold_beats"`
 	Spread         *float64 `yaml:"spread"`
+	N              *int     `yaml:"n"`
+	Tiles          string   `yaml:"tiles"`
+	Copies         *int     `yaml:"copies"`
+	Spacing        *float64 `yaml:"spacing"`
+	Beats          *float64 `yaml:"beats"`
+	Offset         *float64 `yaml:"offset"`
+	FOV            *float64 `yaml:"fov"`
+	Vanish         *float64 `yaml:"vanish"`
+	Fog            *float64 `yaml:"fog"`
 	Grade          string   `yaml:"grade"`
 	Motion         string   `yaml:"motion"`
 	FreeMotion     string   `yaml:"free_motion"`
@@ -145,6 +182,7 @@ const (
 	DefaultPhraseBars     = 16
 	DefaultCrossfadeBeats = 8
 	DefaultHoldBeats      = 4
+	DefaultGridN          = 3
 	DefaultTextEvery      = 64
 	DefaultTextBars       = 4
 	DefaultTextColor      = "art.primary"
@@ -289,8 +327,29 @@ func resolve(f file, path string) (*Set, []string) {
 			CrossfadeBeats: or(sf.CrossfadeBeats, crossfade),
 			Bars:           sf.Bars,
 		}
-		if sc.Layout != Single && sc.Layout != Layers {
-			sceneFail("layout must be single or layers (grid and train come later), got %q", sc.Layout)
+		switch sc.Layout {
+		case Single, Layers:
+		case Grid:
+			resolveGrid(&sc, sf, sceneFail)
+		case Train:
+			resolveTrain(&sc, sf, sceneFail)
+		default:
+			sceneFail("layout must be single, grid, train or layers, got %q", sc.Layout)
+		}
+		if sc.Layout != Grid {
+			only(sceneFail, Grid, sf.N != nil, "n")
+			only(sceneFail, Grid, sf.Tiles != "", "tiles")
+		}
+		if sc.Layout != Train {
+			for _, k := range []struct {
+				set  bool
+				name string
+			}{
+				{sf.Copies != nil, "copies"}, {sf.Spacing != nil, "spacing"}, {sf.Beats != nil, "beats"},
+				{sf.Offset != nil, "offset"}, {sf.FOV != nil, "fov"}, {sf.Vanish != nil, "vanish"}, {sf.Fog != nil, "fog"},
+			} {
+				only(sceneFail, Train, k.set, k.name)
+			}
 		}
 		if sc.Fit != Cover && sc.Fit != Contain {
 			sceneFail("fit must be cover or contain, got %q", sc.Fit)
@@ -323,6 +382,18 @@ func resolve(f file, path string) (*Set, []string) {
 			slices.Sort(matches)
 			sc.Images = append(sc.Images, matches...)
 		}
+		if sc.Layout == Train {
+			for _, img := range sc.Images {
+				a, err := frames.Aspect(img)
+				if err != nil {
+					sceneFail("images: %v", err)
+				}
+				sc.Aspects = append(sc.Aspects, a)
+			}
+		}
+		if sc.Tiles == Mixed && len(sc.Images) < 2 {
+			sc.Tiles = Same // as in nltl-animate: one image can't be mixed
+		}
 
 		var err error
 		if sc.Grade, err = findGrade(cfg, orString(sf.Grade, grade.Default)); err != nil {
@@ -351,6 +422,53 @@ func resolve(f file, path string) (*Set, []string) {
 		s.Scenes = append(s.Scenes, sc)
 	}
 	return s, errs
+}
+
+// resolveGrid reads a grid scene's own keys.
+func resolveGrid(sc *Scene, sf sceneFile, fail func(string, ...any)) {
+	sc.GridN = or(sf.N, DefaultGridN)
+	if sc.GridN < 1 || sc.GridN > layout.MaxGrid {
+		fail("n must be between 1 and %d, got %d", layout.MaxGrid, sc.GridN)
+	}
+	sc.Tiles = orString(sf.Tiles, Same)
+	if sc.Tiles != Same && sc.Tiles != Mixed {
+		fail("tiles must be same or mixed, got %q", sc.Tiles)
+	}
+}
+
+// resolveTrain reads a train scene's own keys. A train's cars keep their
+// images' shapes, so fit doesn't apply.
+func resolveTrain(sc *Scene, sf sceneFile, fail func(string, ...any)) {
+	d := layout.DefaultTrainOptions()
+	t := layout.TrainOptions{
+		Copies:  or(sf.Copies, d.Copies),
+		Spacing: or(sf.Spacing, d.Spacing),
+		Speed:   d.Speed,
+		Beats:   or(sf.Beats, d.Beats),
+		Offset:  or(sf.Offset, d.Offset),
+		FOV:     or(sf.FOV, d.FOV),
+		Vanish:  or(sf.Vanish, d.Vanish),
+		Fog:     or(sf.Fog, d.Fog),
+	}
+	if t.Beats <= 0 {
+		fail("beats must be more than 0, got %g", t.Beats)
+	}
+	if err := t.Validate(); err != nil {
+		for _, e := range strings.Split(err.Error(), "\n") {
+			fail("%s", e)
+		}
+	}
+	if sf.Fit != "" {
+		fail("fit is not for train: its cars keep their images' shapes")
+	}
+	sc.Train = t
+}
+
+// only reports a key given to a scene whose layout isn't the one it's for.
+func only(fail func(string, ...any), want string, given bool, key string) {
+	if given {
+		fail("%s is only for the %s layout", key, want)
+	}
 }
 
 func or[T any](p *T, fallback T) T {

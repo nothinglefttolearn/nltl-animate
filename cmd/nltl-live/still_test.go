@@ -65,6 +65,35 @@ func TestStill(t *testing.T) {
 	}
 }
 
+// TestStillGridAndTrain draws the layouts nltl-live can't play yet: still
+// renders on the CPU, so it shows them.
+func TestStillGridAndTrain(t *testing.T) {
+	setPath := demoSet(t, "")
+	yaml := "scenes:\n  - name: tiles\n    layout: grid\n    images: [a.png, b.png]\n    tiles: mixed\n    motion: scattered\n    bars: 8\n" +
+		"  - name: cars\n    layout: train\n    images: [a.png, b.png]\n    bars: 8\n"
+	if err := os.WriteFile(setPath, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"tiles", "cars"} {
+		out := filepath.Join(t.TempDir(), name+".png")
+		if _, err := runLive(t, "still", "--scene", name, "--beat", "5", "--size", "320x180", "-o", out, setPath); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		f, err := os.Open(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := png.Decode(f)
+		_ = f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if img.Bounds() != image.Rect(0, 0, 320, 180) {
+			t.Errorf("%s: size %v", name, img.Bounds())
+		}
+	}
+}
+
 func TestStillErrors(t *testing.T) {
 	setPath := demoSet(t, "")
 	for _, c := range []struct {

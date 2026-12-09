@@ -38,3 +38,31 @@ func TestCheckFindsBrokenImages(t *testing.T) {
 		t.Errorf("want b.png reported, got %v", err)
 	}
 }
+
+func TestNotLive(t *testing.T) {
+	setPath := demoSet(t, "")
+	dir := filepath.Dir(setPath)
+	yaml := "scenes:\n  - name: one\n    images: [a.png]\n    bars: 8\n" +
+		"  - name: tiles\n    layout: grid\n    images: [a.png, b.png]\n    bars: 8\n" +
+		"  - name: cars\n    layout: train\n    images: [a.png, b.png]\n    bars: 8\n"
+	if err := os.WriteFile(setPath, []byte(yaml), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, err := range map[string]error{
+		"check": check(&bytes.Buffer{}, setPath),
+		"play":  (&playOptions{setPath: setPath, audio: filepath.Join(dir, "a.png")}).resolve(),
+	} {
+		if err == nil {
+			t.Errorf("%s: grid and train should be refused", name)
+			continue
+		}
+		for _, want := range []string{`scene "tiles": nltl-live can't play grid yet`, `scene "cars": nltl-live can't play train yet`} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: missing %q in %v", name, want, err)
+			}
+		}
+		if strings.Contains(err.Error(), `"one"`) {
+			t.Errorf("%s: single is fine: %v", name, err)
+		}
+	}
+}

@@ -308,3 +308,151 @@ func TestQuadShow(t *testing.T) {
 		t.Errorf("top-left quarter mirrored: %+v, want %+v", got, want)
 	}
 }
+
+func grid(t *testing.T, motionName string, images, n int, tiles string) set.Scene {
+	sc := single(t, motionName, images)
+	sc.Layout, sc.GridN, sc.Tiles = set.Grid, n, tiles
+	return sc
+}
+
+// The tiles cover the frame, each clipped to its own cell, every one
+// moving the same way within it.
+func TestGridTiles(t *testing.T) {
+	const w, h, n = 1920, 1080, 3
+	p := NewPlayer(grid(t, "nervous", 1, n, set.Same))
+	p.Frame(clock.State{}, w, h)
+	f := p.Frame(clock.State{Beat: 1.3}, w, h)
+	if len(f.Layers) != n*n {
+		t.Fatalf("%d layers, want %d", len(f.Layers), n*n)
+	}
+	area := 0.0
+	first := f.Layers[0]
+	for i, l := range f.Layers {
+		c := *l.Clip
+		area += c.Width * c.Height
+		if want := (Rect{Left: float64(i%n) * w / n, Top: float64(i/n) * h / n, Width: w / n, Height: h / n}); c != want {
+			t.Errorf("tile %d clip %+v, want %+v", i, c, want)
+		}
+		// The image covers its tile: the motion's crop-in keeps its edges
+		// out of view, as in single.
+		q := l.Quad
+		if q.Left > c.Left || q.Top > c.Top || q.Left+q.Width < c.Left+c.Width || q.Top+q.Height < c.Top+c.Height {
+			t.Errorf("tile %d: an edge shows: %+v in %+v", i, q, c)
+		}
+		if dx, dy := q.Left-c.Left-(first.Quad.Left-first.Clip.Left), q.Top-c.Top-(first.Quad.Top-first.Clip.Top); math.Abs(dx) > 1e-9 || math.Abs(dy) > 1e-9 {
+			t.Errorf("tile %d moves differently from tile 0", i)
+		}
+	}
+	if math.Abs(area-w*h) > 1e-6 {
+		t.Errorf("tiles cover %g px², want %d", area, w*h)
+	}
+}
+
+// Same tiles all show single's image for each switch; mixed tiles are dealt
+// as nltl-animate's MosaicSequence deals them. Each tile at each switch is
+// its own appearance, as in layout.Mosaic.
+func TestGridImages(t *testing.T) {
+	const n = 2
+	same := NewPlayer(grid(t, "shifting", 4, n, set.Same))
+	mixed := NewPlayer(grid(t, "shifting", 4, n, set.Mixed))
+	want := layout.MosaicSequence(4, n*n, 6, 7)
+	seq := layout.Sequence(4, 6, 1, 7)
+	v := get(t, "shifting").Variety(7)
+	for k := range 6 {
+		st := clock.State{Beat: float64(k)*4 + 0.5}
+		for i, l := range same.Frame(st, 64, 36).Layers {
+			if l.Image != seq[k] {
+				t.Errorf("same, switch %d, tile %d: image %d, want %d", k, i, l.Image, seq[k])
+			}
+			if want := v.At(k*n*n+i, 0).Gain; math.Abs(l.Gain-want) > 1e-12 {
+				t.Errorf("same, switch %d, tile %d: shade %g, want %g", k, i, l.Gain, want)
+			}
+		}
+		var got []int
+		for _, l := range mixed.Frame(st, 64, 36).Layers {
+			got = append(got, l.Image)
+		}
+		if !reflect.DeepEqual(got, want[k]) {
+			t.Errorf("mixed, switch %d: %v, want %v", k, got, want[k])
+		}
+	}
+}
+
+// In free time a switch dissolves in every tile: the tile before under the
+// new one.
+func TestGridDissolves(t *testing.T) {
+	p := NewPlayer(grid(t, "steady", 3, 2, set.Mixed))
+	p.Frame(clock.State{}, 64, 36)
+	f := p.Frame(clock.State{Beat: 4.25, FreeWeight: 1, Mode: clock.Free}, 64, 36)
+	if len(f.Layers) != 8 {
+		t.Fatalf("%d layers, want 8", len(f.Layers))
+	}
+	for i := 0; i < 8; i += 2 {
+		under, over := f.Layers[i], f.Layers[i+1]
+		if under.Alpha != 1 || math.Abs(over.Alpha-0.25) > 1e-12 || *under.Clip != *over.Clip || under.Image == over.Image {
+			t.Errorf("tile %d: %+v under %+v", i/2, under, over)
+		}
+	}
+}
+
+// The live train is nltl-animate's: at a steady tempo its cars are where
+// layout.Train puts them, showing the same images with the same
+// appearances.
+func TestTrainMatchesNltlAnimate(t *testing.T) {
+	const w, h, bpm = 1920, 1080, 120
+	m := get(t, "scattered")
+	sc := single(t, "still", 3)
+	sc.Layout, sc.Motion, sc.FreeMotion = set.Train, motion.Motion{Name: "still-but-varied", BreathBeats: 8, PulseBeats: 1, Flip: m.Flip, Reframe: m.Reframe, Shade: m.Shade}, motion.Motion{}
+	sc.Train = layout.DefaultTrainOptions()
+	sc.Train.Beats = 2
+	sc.Aspects = []float64{1, 1.5, 0.75}
+
+	opts := sc.Train
+	opts.Variety, opts.Seed = sc.Motion.Variety(sc.Seed), sc.Seed
+	track, err := layout.NewTrainTrack(sc.Aspects, w, h, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	perSecond := float64(bpm) / 60 / opts.Beats // as layout.Train moves at --bpm
+	p := NewPlayer(sc)
+	for frame := 0; frame < 300; frame += 7 {
+		sec := float64(frame) / 30
+		f := p.Frame(clock.State{Beat: sec * bpm / 60}, w, h)
+		cars := track.Cars(sec * perSecond * opts.Spacing)
+		if len(f.Layers) != len(cars) || len(cars) == 0 {
+			t.Fatalf("frame %d: %d layers, %d cars", frame, len(f.Layers), len(cars))
+		}
+		for i, c := range cars {
+			l := f.Layers[i]
+			got := *l.Clip
+			if l.Image != c.Image || math.Abs(got.Left-c.Left) > 1e-6 || math.Abs(got.Top-c.Top) > 1e-6 ||
+				math.Abs(got.Width-c.Width) > 1e-6 || math.Abs(l.Alpha-c.Alpha) > 1e-9 || math.Abs(l.Gain-c.Look.Gain) > 1e-12 {
+				t.Fatalf("frame %d car %d: %+v (clip %+v), want %+v", frame, i, l, got, c)
+			}
+			if want := (Quad{Left: c.Left, Top: c.Top, Width: c.Width, Height: c.Height}).Show(c.Look); math.Abs(l.Quad.Width-want.Width) > 1e-6 || l.Quad.FlipX != want.FlipX {
+				t.Fatalf("frame %d car %d: quad %+v, want %+v", frame, i, l.Quad, want)
+			}
+		}
+	}
+}
+
+// The motion moves the whole train, as nltl-animate moves its frame.
+func TestTrainMovesWithTheMotion(t *testing.T) {
+	sc := single(t, "drift", 1)
+	sc.Layout, sc.Train, sc.Aspects = set.Train, layout.DefaultTrainOptions(), []float64{1}
+	still := sc
+	still.Motion, still.FreeMotion = get(t, "still"), get(t, "still")
+	a, b := NewPlayer(sc), NewPlayer(still)
+	a.Frame(clock.State{}, 640, 360)
+	b.Frame(clock.State{}, 640, 360)
+	st := clock.State{Beat: 6}
+	fa, fb := a.Frame(st, 640, 360), b.Frame(st, 640, 360)
+	pose := Place(sc.Motion.PoseFromTurns(a.osc.Turns(0), 640, 360), 640, 360)
+	sx := pose.Width / 640
+	for i := range fa.Layers {
+		ca, cb := *fa.Layers[i].Clip, *fb.Layers[i].Clip
+		if math.Abs(ca.Left-(pose.Left+cb.Left*sx)) > 1e-9 || math.Abs(ca.Width-cb.Width*sx) > 1e-9 {
+			t.Fatalf("car %d: %+v, want %+v moved by %+v", i, ca, cb, pose)
+		}
+	}
+}

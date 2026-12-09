@@ -141,6 +141,26 @@ func MosaicLoopSequence(nImages, nTiles int, seed uint64) [][]int {
 	return mosaicSteps(nImages, nTiles, nImages, true, seed)
 }
 
+// MosaicDealer deals the steps of MosaicSequence one at a time, for as
+// many steps as asked: the first n steps it deals are MosaicSequence's for
+// the same seed.
+type MosaicDealer struct {
+	r               *rand.Rand
+	nImages, nTiles int
+	prev            []int
+}
+
+// NewMosaicDealer deals nImages (at least 2) to nTiles tiles.
+func NewMosaicDealer(nImages, nTiles int, seed uint64) *MosaicDealer {
+	return &MosaicDealer{r: rand.New(rand.NewPCG(seed, 0x6d6f7361)), nImages: nImages, nTiles: nTiles} //nolint:gosec // visual randomness, not security
+}
+
+// Next is the next step: the image index of each tile.
+func (d *MosaicDealer) Next() []int {
+	d.prev = dealTiles(d.r, d.nImages, d.nTiles, d.prev, nil)
+	return d.prev
+}
+
 func mosaicSteps(nImages, nTiles, nSteps int, loop bool, seed uint64) [][]int {
 	r := rand.New(rand.NewPCG(seed, 0x6d6f7361)) //nolint:gosec // visual randomness, not security
 	steps := make([][]int, nSteps)

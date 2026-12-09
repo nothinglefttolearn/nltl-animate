@@ -198,3 +198,13 @@ func TestMosaicLoopWriteFramesRepeats(t *testing.T) {
 		t.Error("second pass differs from the first")
 	}
 }
+
+func TestMosaicDealerMatchesMosaicSequence(t *testing.T) {
+	want := MosaicSequence(5, 9, 40, 11)
+	d := NewMosaicDealer(5, 9, 11)
+	for k := range want {
+		if got := d.Next(); !slices.Equal(got, want[k]) {
+			t.Fatalf("step %d: %v, want %v", k, got, want[k])
+		}
+	}
+}
