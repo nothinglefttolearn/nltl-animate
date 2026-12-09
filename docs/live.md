@@ -34,7 +34,7 @@ Non-goals (for v1; some are later phases):
 - Getting the tempo from the DJ gear (Ableton Link, MIDI clock, Pro DJ Link). Audio only.
 - Visuals driven by energy (`react`) or by musical events (a scene changing when a drop lands).
 - Playing the train and grid layouts (grid in v1.1, train in v2). A Set already takes them, and `still` draws them, but `check` and `play` refuse a Set that has one.
-- Output to other video software (Syphon, NDI), recording the output, and more than one output.
+- Output to other video software (Syphon, NDI), recording the output, and more than one output. (`nltl-animate set` renders a Set to a video instead, drawing it the way `still` does: see [ADR 0007](adr/0007-render-sets-with-the-live-renderer.md).)
 - Editing scenes during a gig. Sets are prepared ahead of time; hot reload only works when rehearsing.
 
 ## The setup at a gig
@@ -128,7 +128,7 @@ Notes:
 - **Grid and train** take nltl-animate's settings, under its flags' names, and only on their own layout:
   - grid: `n` (tiles per side, 1–12, default 3) and `tiles` (`same`, the default, or `mixed`; one image is always the same). `hold_beats` and `fit` work as in single. Tiles take the output's shape, so in 16:9 they are 16:9 too, each image cropped (or contained) to fill its tile. Each tile moves with the motion at its own size and is cut off at its edges, as nltl-animate moves its tiles.
   - train: `copies`, `spacing`, `beats` (one car passes every so many beats), `offset`, `fov`, `vanish` and `fog`, with nltl-animate's defaults. The cars keep their images' shapes, so `fit` is refused; the fog fades into `background`. The motion moves the whole train, as nltl-animate moves its frame.
-  - nltl-live can't play them yet: `check` and `play` list every grid and train scene and stop. `still` draws them on the CPU.
+  - nltl-live can't play them yet: `check` and `play` list every grid and train scene and stop. `still` draws them on the CPU, and `nltl-animate set` renders a whole Set with them.
 - Unknown keys and out-of-range values are rejected when loading, as in `nltl.yaml`. Every problem is reported at once, each naming its scene.
 
 ## Commands

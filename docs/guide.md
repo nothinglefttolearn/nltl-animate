@@ -11,6 +11,7 @@ The full description of what nltl-animate can do. For a quick start, see the [RE
 - [Silent loops](#silent-loops---no-audio)
 - [Interactive mode](#interactive-mode)
 - [Output files](#output-files)
+- [Rendering a Set](#rendering-a-set-set)
 - [Live visuals (nltl-live)](#live-visuals-nltl-live): [Sets](#sets), [rehearsing](#rehearsing), [playing live](#playing-live), [keys and status](#keys-and-status), [when things go wrong](#when-things-go-wrong), [gig checklist](#gig-checklist)
 
 ## Commands
@@ -21,12 +22,13 @@ nltl-animate grid  <audio> <image> [image...] [flags]
 nltl-animate train <audio> <image> [image...] [flags]
 nltl-animate layers <audio> <image> [image...] [flags]
 nltl-animate --no-audio <image> [image...] [flags]      # silent loop, any layout
+nltl-animate set <audio> <set.yaml> [flags]             # a Set of scenes, as nltl-live plays it
 nltl-animate                                            # interactive: asks for everything
 nltl-animate grades                                     # list grades and their dial values
 nltl-animate motions                                    # list motions and their dial values
 ```
 
-`--grade`, `--motion`, `--bpm`, `--preview` and `--seed` work with every layout.
+`--grade`, `--motion`, `--bpm`, `--preview` and `--seed` work with every layout. `set` takes its grades and motions from the Set file instead (see [Rendering a Set](#rendering-a-set-set)).
 
 ## Layouts
 
@@ -267,7 +269,7 @@ Each preview replaces the last one, including one left over from an earlier run,
 
 ## Output files
 
-The output is always a 1080×1080 square video. Fitting it to a particular player or aspect ratio (letterboxing, pillarboxing, cropping) is left to a separate step.
+The output is a 1080×1080 square video (except for `set`, below). Fitting it to a particular player or aspect ratio (letterboxing, pillarboxing, cropping) is left to a separate step.
 
 Output files are saved in `--output-dir` (`-o`), or else in `$NLTL_ANIMATE_OUTPUT_DIR` if it is set, or else alongside the audio file (or the first image with `--no-audio`). The directory must already exist; a leading `~` is expanded even when the shell left it quoted, and a missing or read-only directory is reported (with where the path came from) before anything renders. Each name gives the layout, whether the clip has audio, and the time of the render, so repeated renders never replace each other:
 
@@ -278,6 +280,26 @@ nltl_animate_grid3_mixed_loop_noaudio_20261117-215301.mp4   # grid --tiles mixed
 ```
 
 If the file already exists (two renders in the same second), you are asked before it is replaced. Without a terminal to ask on, the render stops instead, unless you pass `--overwrite`. Add `--verbose` (`-v`) to see ffmpeg's output while rendering.
+
+## Rendering a Set (`set`)
+
+A [Set](#sets) is nltl-live's list of scenes for a gig. `nltl-animate set` renders one to a video, the way nltl-live would play it to the same recording if nobody touched a key. Scenes play for their bars and change on phrase boundaries with a crossfade, and the Set's text comes round now and then. Every layout works, grid and train included, though nltl-live can't play those two yet.
+
+```bash
+nltl-animate set mix.wav gig.yaml                       # the beat followed from the recording
+nltl-animate set --bpm 128 mix.wav gig.yaml             # a fixed tempo instead
+nltl-animate set --no-audio --bpm 128 gig.yaml          # silent: every scene once
+nltl-animate set --length 90s --size 1280x720 mix.wav gig.yaml
+```
+
+- **Tempo.** Without `--bpm`, the beat is followed as nltl-live follows it. The scenes move freely until the tracker is sure of the beat, usually within the first few bars, then lock to it, and go free again through breakdowns. `--bpm` locks to a fixed tempo from the first frame, with bar one on the first beat.
+- **Length.** The video lasts as long as the audio. `--length` shortens it. With `--no-audio`, it lasts one pass through the scenes (until the first comes round again, or until the last has played its bars in a Set that holds on it), or `--length`.
+- **Size.** 1920×1080 by default, because Sets are made for a 16:9 screen. `--size` takes any even size. Grid tiles take the video's shape.
+- **Look.** The frames are drawn the way nltl-live draws them: its CPU renderer, matched to nltl-animate's ffmpeg grades. ffmpeg only encodes the result. The Set's `offset_ms` is ignored, because picture and sound play together in a file. `--seed` picks the grain.
+- **Text.** The words need nltl-values' sans font. Fonts are looked for where macOS keeps them. Elsewhere the text is left out with a warning.
+- **Speed.** Drawing every frame on the CPU is slower than the other layouts. Expect a 1080p render to take a few times the length of the audio, depending on the machine. `--preview` renders the first 10 seconds at low quality first.
+
+Output files are named `nltl_animate_set_<set>_audio_<time>.mp4` (or `_noaudio`, plus `_preview`), next to the audio, or the Set file with `--no-audio`.
 
 ## Live visuals (nltl-live)
 
@@ -296,7 +318,7 @@ nltl-live play    set.yaml [--input NAME] [--display N]   # live
 
 A Set is a YAML file listing scenes, each a layout with its images, a grade and a motion (named as in nltl-animate, custom ones from the same `nltl.yaml`), shown for a number of bars. Scenes change on phrase boundaries (every 16 bars by default) with a crossfade, and a short text (the act's name, say) comes round every so often. [docs/examples/live/gig.yaml](examples/live/gig.yaml) is a commented example using every option. [The Set file](live.md#the-set-file) lists them all with their defaults.
 
-A scene can be any of nltl-animate's layouts, with its settings under the flags' names (`n` and `tiles` for grid; `copies`, `spacing`, `beats`, `offset`, `fov`, `vanish` and `fog` for train). nltl-live doesn't play grid and train yet: `check` and `play` name those scenes and stop, but `still` shows them.
+A scene can be any of nltl-animate's layouts, with its settings under the flags' names (`n` and `tiles` for grid; `copies`, `spacing`, `beats`, `offset`, `fov`, `vanish` and `fog` for train). nltl-live doesn't play grid and train yet: `check` and `play` name those scenes and stop, but `still` shows them and [`nltl-animate set`](#rendering-a-set-set) renders them.
 
 Until the beat is found, and whenever it's lost (a breakdown, an ambient intro), the scenes keep moving in *free time*: a loose tempo that drifts around `free_bpm`. Once the tracker is confident, they lock to the beat. Breath, pulse and image switching land on it, and scene changes on phrases.
 

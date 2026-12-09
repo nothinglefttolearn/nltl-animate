@@ -12,8 +12,6 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/image/font/sfnt"
 
-	values "github.com/nothinglefttolearn/nltl-values/go"
-
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/assets"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/clock"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/compose"
@@ -156,11 +154,7 @@ func sansFont(s *set.Set) (*sfnt.Font, string) {
 	if s.Text == nil {
 		return nil, ""
 	}
-	stack, err := values.Font("sans")
-	if err != nil {
-		return nil, "no text: " + err.Error()
-	}
-	f, _, err := text.FindFont(stack, fontDirs)
+	f, _, err := text.Sans(fontDirs)
 	if err != nil {
 		return nil, "no text: " + err.Error()
 	}

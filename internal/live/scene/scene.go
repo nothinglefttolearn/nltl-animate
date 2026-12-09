@@ -277,7 +277,11 @@ func (p *Player) train(pose motion.Pose, beats float64, w, h int) []Layer {
 		clip := Rect{Left: frame.Left + c.Left*sx, Top: frame.Top + c.Top*sy, Width: c.Width * sx, Height: c.Height * sy}
 		a := c.Look.Scale(p.intensity)
 		q := Quad{Left: clip.Left, Top: clip.Top, Width: clip.Width, Height: clip.Height}.Show(a)
-		layers = append(layers, Layer{Image: c.Image, Quad: q, Alpha: c.Alpha, Gain: a.Gain, Clip: &clip})
+		l := Layer{Image: c.Image, Quad: q, Alpha: c.Alpha, Gain: a.Gain}
+		if a.View != motion.Whole {
+			l.Clip = &clip // a closer view is cut off at the car's edges
+		}
+		layers = append(layers, l)
 	}
 	return layers
 }

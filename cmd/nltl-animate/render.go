@@ -390,12 +390,17 @@ var (
 // given, or if the user agrees to replace it. Without a terminal to ask on,
 // an existing file is an error.
 func (o *renderOptions) confirmOverwrite(path string) error {
+	return confirmOverwrite(path, o.Overwrite)
+}
+
+// confirmOverwrite is renderOptions.confirmOverwrite for any command.
+func confirmOverwrite(path string, overwrite bool) error {
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
 		return fmt.Errorf("checking output file: %w", err)
 	}
-	if o.Overwrite {
+	if overwrite {
 		return nil
 	}
 	if !promptIsHuman() {

@@ -332,6 +332,11 @@ func (d *Director) step(s clock.State, by int, byHand bool) {
 	}
 }
 
+// Done reports whether the Set has come to its end and stays on its last
+// scene: a Set that holds there, or a Set of one scene, once it has played
+// its bars.
+func (d *Director) Done() bool { return d.done }
+
 // Upcoming is the scene that comes next, or -1 if it isn't known yet (a
 // shuffle at the end of a pass), and the bar at which the change is due,
 // NaN if it isn't (held, or at the end of a Set that holds there). Bars are
