@@ -82,7 +82,7 @@ func TestLayersMoveOnTheirOwn(t *testing.T) {
 		}
 		// Render one layer alone, where the others would sit.
 		l.images = []*image.RGBA{img}
-		l.phases, l.shades = l.phases[layer:layer+1], l.shades[layer:layer+1]
+		l.phases, l.looks = l.phases[layer:layer+1], l.looks[layer:layer+1]
 		frame := image.NewRGBA(image.Rect(0, 0, 400, 400))
 		l.RenderFrame(frame, i)
 		return edgeAt(frame, 200)
@@ -114,14 +114,14 @@ func TestLayerPhase(t *testing.T) {
 
 func TestLayersShade(t *testing.T) {
 	o := layersOpts("shifting")
-	o.Shade = o.Motion.Shader(3)
+	o.Variety = o.Motion.Variety(3)
 	grey := solid(20, 20, color.RGBA{R: 128, G: 128, B: 128, A: 255})
 	l, err := NewLayers([]*image.RGBA{grey, grey}, o)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l.shades[0] == l.shades[1] || l.shades[0] == noShade {
-		t.Errorf("every layer should get its own shade: %v", l.shades)
+	if l.looks[0].Gain == l.looks[1].Gain || l.looks[0].Gain == 1 {
+		t.Errorf("every layer should get its own shade: %v", l.looks)
 	}
 }
 

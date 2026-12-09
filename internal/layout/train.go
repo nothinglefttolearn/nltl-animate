@@ -35,8 +35,9 @@ type TrainOptions struct {
 	// that time. See TrainLoopFrames.
 	LoopFrames int
 
-	// Shade gives every car its own shade for its whole trip.
-	Shade motion.Shader
+	// Variety gives every car its own shade, flip and reframe for its
+	// whole trip.
+	Variety motion.Variety
 
 	// Seed picks the order of several images along the train.
 	Seed uint64
@@ -137,7 +138,7 @@ type Train struct {
 	length   float64 // track length in depth: Copies * Spacing
 	velocity float64 // world units per second
 
-	shadePeriod int // cars per loop, so the shades repeat with it; 0 = no loop
+	shadePeriod int // cars per loop, so the appearances repeat with it; 0 = no loop
 	passes      int // image passes per loop, so the orders repeat with it; 0 = no loop
 }
 
@@ -209,13 +210,13 @@ func NewTrain(imgs []image.Image, w, h int, opts TrainOptions) (*Train, error) {
 
 func (t *Train) Size() (int, int) { return t.w, t.h }
 
-// copyState is one copy's depth, opacity, image and shade at a moment in
-// time.
+// copyState is one copy's depth, opacity, image and appearance at a moment
+// in time.
 type copyState struct {
 	z, alpha float64
-	car      int     // which car of the endless train this copy is right now
-	img      int     // index into Train.imgs
-	gain     float64 // shade
+	car      int               // which car of the endless train this copy is right now
+	img      int               // index into Train.imgs
+	look     motion.Appearance // its shade, flip and reframe
 }
 
 // copies returns every copy at time sec, sorted far to near (draw order).
@@ -239,7 +240,7 @@ func (t *Train) copies(sec float64) []copyState {
 		alpha := (1 - t.opts.Fog*frac) * clamp01((1-frac)/fadeInFraction)
 		cs[k] = copyState{
 			z: t.near + d, alpha: alpha, car: n,
-			img: t.imageFor(n), gain: t.opts.Shade.Gain(n, t.shadePeriod),
+			img: t.imageFor(n), look: t.opts.Variety.At(n, t.shadePeriod),
 		}
 	}
 	slices.SortFunc(cs, func(a, b copyState) int { return cmp.Compare(b.z, a.z) }) // far first
@@ -301,7 +302,9 @@ func (t *Train) RenderFrame(dst *image.RGBA, i int) {
 		if left+width < 0 || left > float64(t.w) || height < 0.5 {
 			continue
 		}
-		drawBilinear(dst, img.mipFor(height), left, top, width, height, c.alpha, float32(c.gain))
+		// The mip for the whole image, which a reframe shows larger.
+		mip := img.mipFor(height / c.look.View.H)
+		drawAppearance(dst, mip, c.look, left, top, width, height, c.alpha)
 	}
 }
 
@@ -355,6 +358,15 @@ func halve(src *image.RGBA) *image.RGBA {
 // RGBA. Samples outside src are transparent, which anti-aliases the copy's
 // edges.
 func drawBilinear(dst, src *image.RGBA, left, top, width, height, opacity float64, shade float32) {
+	a := motion.Plain
+	a.Gain = float64(shade)
+	drawAppearance(dst, src, a, left, top, width, height, opacity)
+}
+
+// drawAppearance is drawBilinear for one appearance of src: a's view of it,
+// flipped as a says and with a's shade, fills the rectangle; the rest of src
+// is cut off at the rectangle's edges.
+func drawAppearance(dst, src *image.RGBA, a motion.Appearance, left, top, width, height, opacity float64) {
 	sw, sh := src.Bounds().Dx(), src.Bounds().Dy()
 	db := dst.Bounds()
 	x0 := max(db.Min.X, int(math.Floor(left)))
@@ -364,13 +376,21 @@ func drawBilinear(dst, src *image.RGBA, left, top, width, height, opacity float6
 	if x0 >= x1 || y0 >= y1 {
 		return
 	}
+	// Where the whole of src goes: u and v below are texel coordinates.
+	left, top, width, height = a.Place(left, top, width, height)
 
 	sx := float64(sw) / width
 	sy := float64(sh) / height
 	op := float32(opacity)
-	opC := op * shade
+	opC := op * float32(a.Gain)
 
+	// A closer view cut out of src has no transparent edge to blend into:
+	// its edge pixels are the image's own, so clamp to them instead.
+	clampEdges := a.View != motion.Whole
 	texel := func(x, y int) (r, g, b, a float32) {
+		if clampEdges {
+			x, y = min(max(x, 0), sw-1), min(max(y, 0), sh-1)
+		}
 		if x < 0 || y < 0 || x >= sw || y >= sh {
 			return 0, 0, 0, 0
 		}
@@ -381,11 +401,17 @@ func drawBilinear(dst, src *image.RGBA, left, top, width, height, opacity float6
 
 	for y := y0; y < y1; y++ {
 		v := (float64(y)+0.5-top)*sy - 0.5
+		if a.FlipY {
+			v = float64(sh) - 1 - v
+		}
 		ty := int(math.Floor(v))
 		fy := float32(v - float64(ty))
 		row := y*dst.Stride - db.Min.Y*dst.Stride
 		for x := x0; x < x1; x++ {
 			u := (float64(x)+0.5-left)*sx - 0.5
+			if a.FlipX {
+				u = float64(sw) - 1 - u
+			}
 			tx := int(math.Floor(u))
 			fx := float32(u - float64(tx))
 

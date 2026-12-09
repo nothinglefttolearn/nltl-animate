@@ -191,3 +191,40 @@ func TestPlayersTakeTheControls(t *testing.T) {
 		t.Errorf("%d players kept after the crossfades", len(p.players))
 	}
 }
+
+// A flipped quad draws the image mirrored, as the GPU does.
+func TestRenderFlips(t *testing.T) {
+	img := flat(color.RGBA{200, 0, 0, 255})
+	for y := range 36 {
+		for x := 32; x < 64; x++ {
+			img.SetRGBA(x, y, color.RGBA{0, 0, 200, 255}) // red left, blue right
+		}
+	}
+	a := &assets.Assets{W: 64, H: 36, Images: [][]*image.RGBA{{img}}}
+	render := func(q scene.Quad) *image.RGBA {
+		return Render(Draw{Scenes: []Scene{{Index: 0, Frame: plain(q, 1, 1), Mix: 1}}}, a, nil)
+	}
+	out := render(whole)
+	if l, r := out.RGBAAt(8, 18), out.RGBAAt(56, 18); !near(l, 200, 0, 0) || !near(r, 0, 0, 200) {
+		t.Errorf("plain: left %v right %v", l, r)
+	}
+	mirrored := whole
+	mirrored.FlipX = true
+	out = render(mirrored)
+	if l, r := out.RGBAAt(8, 18), out.RGBAAt(56, 18); !near(l, 0, 0, 200) || !near(r, 200, 0, 0) {
+		t.Errorf("mirrored: left %v right %v", l, r)
+	}
+	// Twice as big and mirrored, its left half off the left of the frame:
+	// mirrored, that half is the image's right (blue) one, so the frame shows
+	// its left (red) half.
+	closer := scene.Quad{Left: -64, Width: 128, Height: 72, FlipX: true}
+	out = render(closer)
+	if c := out.RGBAAt(32, 18); !near(c, 200, 0, 0) {
+		t.Errorf("closer and mirrored: %v", c)
+	}
+	closer.FlipX = false
+	out = render(closer)
+	if c := out.RGBAAt(32, 18); !near(c, 0, 0, 200) {
+		t.Errorf("closer: %v", c)
+	}
+}

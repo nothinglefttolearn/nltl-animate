@@ -51,6 +51,7 @@ gif cycle --bpm 120 "${images[@]}"
 gif grid grid --n 3 --tiles mixed --bpm 120 "${images[@]}"
 gif train train --bpm 120 --vanish 0.75 --offset 1 --bg '#243447' "${images[@]}"
 gif shade grid --n 3 --motion shifting --bpm 120 "$first"
+gif scattered grid --n 3 --motion scattered --bpm 120 "$first"
 
 # grades.jpg: one still frame of the same image under several grades, side
 # by side and labeled.

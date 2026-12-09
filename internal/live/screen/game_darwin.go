@@ -294,11 +294,20 @@ func (g *Game) drawScene(bg color.RGBA, sc compose.Scene) {
 	}
 }
 
-// placed draws an asset (made for aw x ah) at q on the output.
+// placed draws an asset (made for aw x ah) at q on the output, mirrored as
+// q says (as compose.drawQuad does).
 func (g *Game) placed(q scene.Quad) *ebiten.DrawImageOptions {
 	op := &ebiten.DrawImageOptions{Filter: ebiten.FilterLinear}
-	op.GeoM.Scale(q.Width/float64(g.aw), q.Height/float64(g.ah))
-	op.GeoM.Translate(q.Left, q.Top)
+	sx, sy := q.Width/float64(g.aw), q.Height/float64(g.ah)
+	tx, ty := q.Left, q.Top
+	if q.FlipX {
+		sx, tx = -sx, q.Left+q.Width
+	}
+	if q.FlipY {
+		sy, ty = -sy, q.Top+q.Height
+	}
+	op.GeoM.Scale(sx, sy)
+	op.GeoM.Translate(tx, ty)
 	return op
 }
 

@@ -103,3 +103,19 @@ motions:
   - name: flicker
     extends: steady
     shade: 50
+
+  # Reading the page through a loupe: every image shown is a detail of it,
+  # up to 2.5x closer, now and then upside down. Nearly no breath, so the
+  # cut to each new detail does the work.
+  - name: loupe
+    extends: steady
+    breath: 0.5
+    flip: 20
+    reframe: 150
+
+  # Every image shown mirrored, upside down or both, and a little lighter or
+  # darker: three cut-outs make a dozen different stacks.
+  - name: mirror-hall
+    extends: gentle
+    shade: 10
+    flip: 100

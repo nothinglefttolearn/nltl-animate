@@ -13,15 +13,16 @@ import (
 )
 
 // Cycle shows a random one of its images on every frame (or every Hold
-// frames), never the same image twice in a row. With a shade, every switch is
-// a new appearance with its own shade, so even a single image gets lighter or
-// darker on every switch. It implements ffmpeg.FrameSource.
+// frames), never the same image twice in a row. With a variety (shade, flip
+// or reframe), every switch is a new appearance with its own, so even a
+// single image looks different on every switch. It implements
+// ffmpeg.FrameSource.
 type Cycle struct {
-	// Loop makes the sequence repeat: see LoopSequence. The shades then
-	// repeat with the clip.
+	// Loop makes the sequence repeat: see LoopSequence. The appearances
+	// then repeat with the clip.
 	Loop bool
-	// Shade gives each switch its own shade.
-	Shade motion.Shader
+	// Variety gives each switch its own shade, flip and reframe.
+	Variety motion.Variety
 
 	w, h   int
 	images []*image.RGBA
@@ -53,18 +54,18 @@ func (c *Cycle) WriteFrames(w io.Writer, n int) error {
 	if c.Loop {
 		seq = LoopSequence
 	}
-	var shaded []byte
-	if c.Shade.On() {
-		shaded = make([]byte, c.w*c.h*4)
+	var varied *image.RGBA
+	if c.Variety.On() {
+		varied = image.NewRGBA(image.Rect(0, 0, c.w, c.h))
 	}
 	period := shadePeriod(c.Loop, n, c.hold, 1)
 	for i, idx := range seq(len(c.images), n, c.hold, c.seed) {
 		frame := c.images[idx].Pix
-		if shaded != nil {
+		if varied != nil {
 			if i%c.hold == 0 {
-				newShadeTable(c.Shade.Gain(i/c.hold, period)).copy(shaded, frame)
+				vary(varied, c.images[idx], c.Variety.At(i/c.hold, period))
 			}
-			frame = shaded
+			frame = varied.Pix
 		}
 		if _, err := w.Write(frame); err != nil {
 			return err

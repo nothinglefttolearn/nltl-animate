@@ -26,7 +26,7 @@ _Avoid_: Overlay, stack, collage
 ### Treatment
 
 **Motion**:
-A named setting for everything that changes in time with the beat, over the whole frame or per image: breath, shake, pulse and shade. Chosen independently of the grade; built-in or custom.
+A named setting for everything that changes in time with the beat, over the whole frame or per image: breath, shake, pulse, shade, flip and reframe. Chosen independently of the grade; built-in or custom.
 _Avoid_: Preset, wobble, animation
 
 **Breath**:
@@ -45,8 +45,20 @@ _Avoid_: Brightness amplitude, flash
 The part of a motion where each appearance of an image (a new image in a tile, a new car on the train) is shown a little lighter or a little darker than the original, and stays that way while it is on screen. Its strength is the largest brightness change, as a percentage. Unlike the pulse, it does not swell with the beat and is not the same across the frame.
 _Avoid_: Tint, flicker, color variation, exposure
 
+**Flip**:
+The part of a motion where each appearance of an image may be shown mirrored left to right, upside down, or both (turned half way round), and stays that way while it is on screen. Its strength is the chance, as a percentage, that an appearance is flipped. Never a quarter turn.
+_Avoid_: Rotate, mirror mode, transform
+
+**Reframe**:
+The part of a motion where each appearance of an image shows a random part of it, closer up, filling the picture, and stays that way while it is on screen. Its strength is how much closer it can be, as a percentage: 100 is up to twice as close. Unlike the breath, it does not move.
+_Avoid_: Crop, zoom, detail, punch-in
+
+**Appearance**:
+One showing of an image: a new image in a single or a tile at a switch, a car on the train, a layer for the whole clip. Shade, flip and reframe are picked per appearance.
+_Avoid_: Instance, occurrence
+
 **Still**:
-The built-in motion with no breath, shake, pulse or shade.
+The built-in motion with no breath, shake, pulse, shade, flip or reframe.
 
 **Custom**:
 A grade or motion defined by the user in a config file rather than built in. Otherwise the same kind of thing as a built-in one.
