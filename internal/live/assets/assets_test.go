@@ -100,3 +100,46 @@ func TestLoadErrors(t *testing.T) {
 		t.Errorf("text without a font: %v", err)
 	}
 }
+
+func TestEach(t *testing.T) {
+	dir := t.TempDir()
+	red := writePNG(t, filepath.Join(dir, "red.png"), 40, 40, color.RGBA{255, 0, 0, 255})
+	bad := filepath.Join(dir, "bad.png")
+	if err := os.WriteFile(bad, []byte("not a png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &set.Set{
+		Text: &set.Text{Words: "X"},
+		Scenes: []set.Scene{
+			{Name: "a", Images: []string{red}},
+			{Name: "b", Images: []string{red, bad}},
+			{Name: "c", Images: []string{red, red}},
+			{Name: "empty"},
+		},
+	}
+	font, _ := sfnt.Parse(goregular.TTF)
+	var got []string // what was handed over, in order
+	scenes := map[int]int{}
+	err := Each(s, 16, 9, font, 2, Loaded{
+		Text: func(t map[color.RGBA]*image.RGBA) { got = append(got, "text") },
+		Scene: func(i int, imgs []*image.RGBA) {
+			got = append(got, s.Scenes[i].Name)
+			scenes[i] = len(imgs)
+		},
+	})
+	// The text first; every scene but the broken one; the error at the end.
+	if err == nil || !strings.Contains(err.Error(), `scene "b"`) {
+		t.Errorf("error %v", err)
+	}
+	if len(got) != 4 || got[0] != "text" || scenes[0] != 1 || scenes[2] != 2 || scenes[3] != 0 {
+		t.Errorf("handed over %v (%v)", got, scenes)
+	}
+	if _, ok := scenes[1]; ok {
+		t.Error("a scene with a broken image was handed over")
+	}
+	// A broken text stops it before any image.
+	big := &set.Set{Text: &set.Text{Words: "X"}, Scenes: s.Scenes[:1]}
+	if err := Each(big, 16, 9, nil, 0, Loaded{}); err == nil {
+		t.Error("no error without a font")
+	}
+}

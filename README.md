@@ -107,6 +107,15 @@ nltl-animate --no-audio --bpm 120 frames/*.png       # each image once, one per 
 
 Run `nltl-animate` with no arguments, in a folder with your audio and images, and a form asks for everything. It can render a preview, open it, and let you adjust the grade and motion before the full render. Afterwards it prints the equivalent command so you can run it again.
 
+### Live Visuals
+
+`nltl-live` plays the same looks live on a projector, following the music coming from a DJ mixer: Sets of scenes that change on phrases, with keys for the moment. See [the guide's live section](docs/guide.md#live-visuals-nltl-live).
+
+```bash
+nltl-live play --audio mix.wav set.yaml   # rehearse against a recording
+nltl-live play set.yaml --input 2i2       # live, from the audio interface, on the projector
+```
+
 ## Learn more
 
 - [The guide](docs/guide.md) covers each layout, every grade and motion, custom grades and motions in a config file, silent loops, tempo detection and output files.
@@ -119,7 +128,7 @@ Run `nltl-animate` with no arguments, in a folder with your audio and images, an
 git clone https://github.com/nothinglefttolearn/nltl-animate
 cd nltl-animate
 mise install        # pinned Go and linters (or use your own Go 1.27.4+)
-mise run build      # builds ./nltl-animate
+mise run build      # builds ./nltl-animate and ./nltl-live
 mise run ci         # every check CI runs
 ```
 

@@ -7,6 +7,7 @@ package director
 import (
 	"math"
 	"math/rand/v2"
+	"slices"
 
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/clock"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/set"
@@ -94,6 +95,11 @@ type Director struct {
 
 	last    clock.State
 	started bool
+
+	// ready says whether a scene's images are loaded (nil: all are).
+	ready func(scene int) bool
+	// blocked is a scene moved to by hand that wasn't ready, +1 (0: none).
+	blocked int
 }
 
 // fade is a scene on screen, fading in from fadeStart over fadeLen beats.
@@ -125,6 +131,35 @@ func New(s *set.Set) *Director {
 		d.order[i] = i
 	}
 	return d
+}
+
+// Ready tells the director which scenes it can show: their images are
+// loaded. It never moves to one that isn't; by itself it tries again at the
+// next chance, and a move by hand is dropped (see Blocked).
+func (d *Director) Ready(ready func(scene int) bool) { d.ready = ready }
+
+// Blocked is the scene a move by hand (Next, Previous) couldn't go to
+// because it wasn't ready, once, or -1.
+func (d *Director) Blocked() int {
+	b := d.blocked - 1
+	d.blocked = 0
+	return b
+}
+
+// Resume starts at scene, with the live controls as they were (blackout
+// already dark, intensity already there): after a restart, the show
+// carries on as it was. Call it before the first At.
+func (d *Director) Resume(scene int, hold, blackout bool, intensity float64) {
+	if scene >= 0 && scene < len(d.order) {
+		d.pos = scene // the order is the Set's until the first shuffle
+	}
+	d.hold, d.blackout = hold, blackout
+	if blackout {
+		d.blackLvl = 1
+	}
+	d.intensity = 0
+	d.Intensity(int(math.Round(intensity * IntensitySteps)))
+	d.intLvl = float64(d.intensity) / IntensitySteps
 }
 
 // ShowText asks for the text now, for its usual length, even over a scene
@@ -162,7 +197,7 @@ func (d *Director) At(s clock.State) Now {
 		d.instance = 1
 		d.start = s.Beat
 		d.last = s
-		d.showing = []fade{{scene: d.order[0], instance: 1}}
+		d.showing = []fade{{scene: d.order[d.pos], instance: 1}}
 	}
 	beats := max(0, s.Beat-d.last.Beat)
 
@@ -256,6 +291,7 @@ func (d *Director) step(s clock.State, by int, byHand bool) {
 		return
 	}
 	next := d.pos + by
+	order := d.order
 	switch {
 	case next < 0:
 		next = len(d.order) - 1
@@ -265,17 +301,24 @@ func (d *Director) step(s clock.State, by int, byHand bool) {
 			return
 		}
 		if d.set.End == set.Shuffle {
+			order = slices.Clone(d.order)
 			last := d.order[d.pos]
 			for {
-				d.rng.Shuffle(len(d.order), func(i, j int) { d.order[i], d.order[j] = d.order[j], d.order[i] })
-				if d.order[0] != last {
+				d.rng.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
+				if order[0] != last {
 					break
 				}
 			}
 		}
 		next = 0
 	}
-	d.pos = next
+	if d.ready != nil && !d.ready(order[next]) {
+		if byHand {
+			d.blocked = order[next] + 1
+		}
+		return // not loaded yet: by itself, it tries again at the next chance
+	}
+	d.order, d.pos = order, next
 	d.instance++
 	d.start = s.Beat
 	d.done = false

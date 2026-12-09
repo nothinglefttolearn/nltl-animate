@@ -1,6 +1,6 @@
 # nltl-live: design and plan
 
-Status: **being built**, in the milestones under [Plan](#plan); M0–M5a are done, so a Set plays live from an audio input on a chosen display, or rehearses against a recording, with every live control. This is the plan for a second tool in this repo, `nltl-live`. It plays the same layouts, grades and motions as nltl-animate in real time, following the music coming out of a DJ mixer, so a DJ set can have visuals while the music stays improvised.
+Status: **built through M5b**, in the milestones under [Plan](#plan): a Set plays live from an audio input on a chosen display, restarting itself after a crash, or rehearses against a recording, with every live control. What's left of M5b is trying it: the 2-hour soak and a home gig. How to use it is in [the guide](guide.md#live-visuals-nltl-live). This is the plan for a second tool in this repo, `nltl-live`. It plays the same layouts, grades and motions as nltl-animate in real time, following the music coming out of a DJ mixer, so a DJ set can have visuals while the music stays improvised.
 
 Decisions with lasting consequences are in [ADR 0003](adr/0003-live-renders-on-the-gpu.md) (a GPU renderer instead of ffmpeg), [ADR 0004](adr/0004-one-clock-locked-and-free.md) (one clock with locked and free time) and [ADR 0005](adr/0005-live-input-without-cgo.md) (live input through purego, without cgo). New terms are in [CONTEXT.md](../CONTEXT.md) under _Live_.
 
@@ -131,23 +131,23 @@ Notes:
 
 ```
 nltl-live check  <set.yaml>                       # validate a Set: files, names, dials, images, font. No window.
-nltl-live play   <set.yaml> [--input NAME] [--display N]   # a gig: fullscreen, live audio (built in M5a; auto-restart in M5b)
+nltl-live play   <set.yaml> [--input NAME] [--display N]   # a gig: fullscreen, live audio, restarting after a crash
 nltl-live play   --audio mix.wav <set.yaml>       # rehearsal: windowed, plays the file, live controls (built in M3–M4)
 nltl-live still  <set.yaml> --scene NAME --beat N # one moment of a scene as a PNG, on the CPU, anywhere
 nltl-live track  <audio>                          # the tracker's view of a recording, for tuning
-nltl-live devices                                 # list audio inputs and displays (built in M5a)
+nltl-live devices                                 # list audio inputs and displays
 ```
 
 `still` renders with `internal/live/compose`, the CPU version of the GPU's drawing (see [Rendering](#rendering)), so a Set's looks can be checked without audio, a screen or a Mac. Hot reload while rehearsing is not built yet.
 
-`check` runs at the start of `play` too, before anything opens. `--resume` (used by the restarter; see [Reliability](#reliability)) starts at the scene saved in the state file.
+`check` runs at the start of `play` too, before anything opens. Live, `play` is the supervisor, and runs the player as `play ... --child` (hidden flags; `--child` by hand plays without restarting). After a crash it adds `--resume`, which starts at the scene saved in the state file (see [Reliability](#reliability)).
 
 ## Architecture
 
 One module and one repo. `cmd/nltl-live` is a second binary beside `cmd/nltl-animate`.
 
 ```
-cmd/nltl-live/            CLI (Cobra): check, play, still, track, devices; the restarter
+cmd/nltl-live/            CLI (Cobra): check, play, still, track, devices; the supervisor
 internal/live/
   set/                    Set file: load, resolve names (through internal/config), validate
   beat/                   streaming beat tracker: PCM in, tempo + grid phase + confidence out
@@ -166,6 +166,8 @@ internal/live/
   audioin/                live input: resampling, the lost-device watchdog, pacing;
                (darwin)   CoreAudio through purego (ADR 0005)
   state/                  the resume file
+  supervise/              when the supervisor restarts the player, and when it gives up
+  runlog/                 the log on disk: lines, crashes with the show's state, frame times
 ```
 
 Shared with nltl-animate (already there):
@@ -187,7 +189,8 @@ The ffmpeg translation (`MoveFilter`, `PulseExpr`, `Grade.Filter`) stays where i
 ### Threads
 
 - **Main thread:** Ebitengine (`ebiten.RunGame` has to run there). `Update` runs at 60 ticks/s and asks the director and clock for this moment. `Draw` renders.
-- **Audio callback (miniaudio):** copies samples into a lock-free ring buffer and returns. It never blocks or allocates.
+- **Audio callback (CoreAudio's AudioQueue, through purego):** copies a buffer's samples and resamples them into the input's queue, under a short mutex, and returns.
+- **Loading:** a goroutine decodes and fits the Set's images, a pool of workers wide, scene by scene from the one the show starts on. `Update` puts two images a frame on the GPU as scenes arrive. The show starts once its first scene is there, and the director only moves to scenes that are.
 - **Tracker goroutine:** drains the ring and updates the onset envelope. Every 0.5 s it re-estimates the tempo and phase, then publishes a snapshot (atomic pointer).
 - **Status goroutine:** Bubble Tea, redrawn ~10 times a second from snapshots.
 
@@ -327,19 +330,18 @@ The clock line turns amber when coasting and shows "FREE · drifting around 100"
 - **No beat or no audio:** the clock coasts and then goes free, and the visuals keep moving. An input that delivers nothing for 1 s counts as lost (unplugged, say). Silence fills in from its last audio, so the tracker hears the gap and the clock coasts and goes free rather than stopping, and the device is looked for (by its UID) every 2 s. When it's back, its audio follows on from the silence. The log says when it's lost and found, and the status shows it in red.
 - **Time from the audio.** Live, the frames' time follows the audio arriving rather than the wall clock (`audioin.Pacer`): it runs smoothly at wall-clock speed, bent by up to 5% toward the audio. An interface's clock runs a little fast or slow against the Mac's, and over 2 hours that would be almost a beat between the picture and the tracker's grid.
 - **Microphone permission.** macOS asks the first time whether the terminal may use the microphone (the audio interface counts). Refused, the input delivers silence, not an error, so after 5 s of digital silence the log says where to allow it.
-- **Sleep:** `play` runs `caffeinate -dis -w <pid>` alongside itself, so the Mac and the display stay awake for as long as it runs (built in M5a).
+- **Loading:** the first scene shows once its own images are ready, a second or so, and the others load while it plays, so a restart is quick. Moving to a scene not loaded yet waits: by itself the director tries again at the next phrase, and a key press to it is dropped with a line in the log. Each image's CPU copy is freed once it's on the GPU.
+- **Sleep:** `play` runs `caffeinate -dis -w <pid>` alongside itself (the supervisor and the player each do), so the Mac and the display stay awake for as long as it runs.
 - **Display:** live, `play` goes fullscreen on `--display` (numbered as `devices` lists them), by default the last one, which with a projector attached is the projector. The cursor is hidden.
-- **Crashes:** `play` in gig mode is a small supervisor. It starts the actual player as a child process. On an abnormal exit, it starts it again with `--resume` within ~2 s. The child writes `state.json` (Set path, scene index, hold, intensity, last tempo) to `~/Library/Application Support/nltl-live/` at every scene change and action. After 5 crashes in a minute it stops restarting and says so.
-- **Between restarts** the projector shows the macOS desktop of that display for about 2 s. The gig checklist sets that display's wallpaper to black and turns off the Dock and menu bar on it.
-- **Panics** in `Update` and `Draw` are logged with the scene and clock state to `~/Library/Logs/nltl-live/` before exiting, so a crash at a gig can be reproduced at home.
+- **Crashes:** `play` in gig mode is a small supervisor (`internal/live/supervise`). It starts the actual player as a child process, on the same terminal. When the player exits other than by quitting, it waits half a second and starts it again with `--resume`, putting the terminal back first (a crashed Bubble Tea leaves it raw). It doesn't restart:
+  - a player that quit (Q twice, exit 0) or was stopped by a signal (the supervisor passes its own interrupt, terminate and hang-up on);
+  - a first run that exits 1, a mistake in what it was given (a Set that doesn't check, an input that isn't there), which the player has already explained. Errors once the show has started exit 3, and are restarted;
+  - after 5 crashes within a minute: something is broken for good. It says so, and where the log is.
+- **Resume:** live, the player saves `state.json` in `~/Library/Application Support/nltl-live/` whenever the scene, hold, blackout or intensity changes, and every 10 s for the tempo. It is written whole or not at all, off the drawing thread. It holds the Set's path, the scene, the controls, the last tempo with a beat, and the input's UID and name. On `--resume`, if it's for the same Set, the player starts at that scene with the controls as they were: blackout already dark, no crossfade. Free time drifts around the last tempo until the beat is found again, and the input is opened by its UID. An input that isn't there is no error on resume: it starts lost and is looked for.
+- **Between restarts** the projector shows the macOS desktop of that display: half a second, plus the player's start and its first scene's images. The gig checklist sets that display's wallpaper to black and turns off the Dock and menu bar on it.
+- **Logs:** every run appends to `~/Library/Logs/nltl-live/nltl-live-<date>.log` (`internal/live/runlog`): the terminal's log lines, the supervisor's restarts, the player's stderr (so the trace of any panic, on any goroutine), and once a minute the frames' timing and the memory in use. A panic in `Update` or `Draw` is also logged with the status at the time (scene, clock, controls) before the program exits, so a crash at a gig can be reproduced at home.
 
-### Gig checklist (goes into the guide once built)
-
-1. Projector display: black wallpaper, mirroring off, the Mac's display arrangement saved.
-2. Notifications: Do Not Disturb on.
-3. `nltl-live devices`: the interface and the display are where you expect.
-4. `nltl-live check set.yaml`.
-5. During soundcheck, watch the confidence, and adjust the input gain so the level sits in the middle.
+The gig checklist is in [the guide](guide.md#gig-checklist).
 
 ## Testing
 
@@ -348,11 +350,12 @@ As in the rest of the repo: unit tests on the pure parts, fakes at the edges, an
 - **Tracker fixtures:** a handful of recorded DJ mixes (in 125–145, with breakdowns, ambient intros, long blends and one tempo change), each with a hand-checked beat log: a list of beat times. Tests assert that the tracked BPM is within ±0.5, that the phase error stays under 40 ms while locked, how many seconds it takes to lock, and that it reports no confidence in breakdowns. The fixtures are large, so they live outside git (fetched by a mise task, like the integration test's ffmpeg), and a short synthetic click track covers the basics in `mise run test`.
 - **Clock:** golden tests that feed a scripted sequence of snapshots (confident 130 → silence → confident 134 → ×2 action) and check that `beat` is continuous and only ever increases, that rate changes stay within the glide limits, and that the mode changes happen at the right bars.
 - **Oscillators:** changing a period mid-cycle produces no jump in pose or pulse.
-- **Director:** scene changes on phrase boundaries, hold, next and previous during a crossfade, loop and shuffle, resuming from `state.json`. Text timing: every `every_bars` over scene changes, skipped turns (`text: false`, crossfade, blackout), never late, and the `text` action.
+- **Director:** scene changes on phrase boundaries, hold, next and previous during a crossfade, loop and shuffle, resuming, and waiting for scenes still loading. Text timing: every `every_bars` over scene changes, skipped turns (`text: false`, crossfade, blackout), never late, and the `text` action.
 - **Set:** loading, `extends` resolution through the shared config, color token names, and every error message.
 - **Font:** finding the first installed font from a stack, using a temporary font directory with a fixture font, and the error when none is found.
 - **Look calibration (`test:integration`, on Linux in CI):** a test image (gray ramp, hue sweep, color patches, black and white) goes through ffmpeg's filters exactly as `grade.Filter` writes them, and through `look.ApplyYUV`. They're compared in YUV, so color conversion, which the video player does in a real clip, stays out of it. Every built-in grade is within 0.3–0.5 levels on average, with no 8×8 block more than 1.2 levels off. The pulse is within 1 level, and the grain's spread within 5%. The Kage shaders port `ApplyYUV`. A test checks that the uniforms the Go side sets are exactly the ones they declare, and both were compiled to Metal with Ebitengine's own compiler while building M2. What's left is seeing them on a Mac.
-- **Soak:** a 2-hour rehearsal run with frame time logging. The test fails on any frame over 33 ms after warm-up, or on memory growth.
+- **Supervisor:** when it restarts, resumes, stops and gives up, with a scripted player (`supervise.Loop` takes the run as a function). Running it for real (a `kill -SEGV` of the player) is checked by hand on a Mac.
+- **Soak:** a 2-hour run on the gig Mac, live or rehearsing, then read the log. Once a minute it has the frames' count, the worst frame and how many took over 33 ms, and the memory in use. At the end, a summary of the whole run. It passes with no slow frame after the first 10 s (warm-up) and memory that levels off rather than growing.
 - **The shared refactors (M0):** every existing nltl-animate test passes unchanged, and the integration renders don't change.
 
 ## Plan
@@ -367,7 +370,7 @@ Each milestone ends with something runnable and is its own PR.
 | M3 | **Sets:** the Set file, `check`, director (bars, phrases, crossfades, end of list), single with switching, layers, shade, `free_motion`, `fit`, text, and `still` (CPU stills of any scene) | A rehearsal of a real Set runs end to end |
 | M4 | **Controls and status:** actions, keyboard in both windows, Bubble Tea status, intensity, ×2/÷2, tap, beat one, half beat, hold, blackout, next/previous | Every action works in rehearsal |
 | M5a | **Live:** live input without cgo (`--input`, ADR 0005), `devices`, fullscreen on a chosen display, reconnecting the input, the frames paced by the audio, caffeinate | A Set plays from the interface on the projector; unplugging and replugging the interface recovers |
-| M5b | **Gig-ready:** supervisor and resume, logs, preloading, the guide's live section | 2-hour soak passes; one home "gig" through a mixer and the projector |
+| M5b | **Gig-ready:** supervisor and resume, logs, preloading (the first scene first, the rest while playing), the guide's live section | 2-hour soak passes; one home "gig" through a mixer and the projector |
 | v1.1 | Grid layout (same and mixed tiles), MIDI mapping | |
 | v2 | Train, `react` (energy scaling the motion), Syphon output, phrase detection from energy | |
 
@@ -380,4 +383,4 @@ M1 is the riskiest part and needs no graphics, so it comes first: if audio-only 
 - **Latency.** The interface, the analysis window and the projector each add delay. `offset_ms` covers it, but has to be measured once per setup (tap along in rehearsal against a known click).
 - **Matching the look exactly.** Some ffmpeg filters (notably `noise` and `vignette`) may only be approximated. If the difference shows, the live version is the one to adjust.
 - **Square artwork on a 16:9 screen.** `cover` crops a lot of a square image. It may be worth a Set-level default other than `cover`, once it's seen on a real screen.
-- **Name and README.** The repo becomes "nltl-animate and nltl-live". The README would gain a short section, with the details in the guide.
+- **Name and README.** The repo is now "nltl-animate and nltl-live" in all but name. The README has a short section, with the details in the guide.

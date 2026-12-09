@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,8 +24,10 @@ import (
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/beat"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/compose"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/control"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/runlog"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/screen"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/show"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/state"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/status"
 )
 
@@ -49,6 +53,8 @@ type source interface {
 	ended(t float64) bool
 	// lost reports whether a live input is lost.
 	lost() bool
+	// device is the live input, to look for again on resume.
+	device() audioin.Device
 	close() error
 }
 
@@ -94,6 +100,8 @@ func (r *recording) name() string { return filepath.Base(r.path) }
 func (r *recording) start()       { r.player.Play() }
 func (r *recording) lost() bool   { return false }
 
+func (r *recording) device() audioin.Device { return audioin.Device{} }
+
 func (r *recording) take() []float32 {
 	var out []float32
 	for {
@@ -138,6 +146,7 @@ func (l *live) take() []float32          { return l.in.Take() }
 func (l *live) at(now time.Time) float64 { return l.pacer.At(now, l.in.Seconds()) }
 func (l *live) ended(float64) bool       { return false }
 func (l *live) lost() bool               { return l.in.Lost() }
+func (l *live) device() audioin.Device   { return l.in.Device() }
 func (l *live) close() error             { return l.in.Close() }
 
 func runPlay(o playOptions) error {
@@ -146,6 +155,31 @@ func runPlay(o playOptions) error {
 	if warn != "" {
 		fmt.Println(warn)
 		s.Text = nil
+	}
+	file := openLog()
+	defer func() { _ = file.Close() }()
+	setPath, err := filepath.Abs(o.setPath)
+	if err != nil {
+		return err
+	}
+
+	// After a crash: where it was.
+	var resumed *state.State
+	statePath, err := state.Path()
+	if err != nil {
+		statePath = "" // nowhere to save: no resume
+	}
+	if o.resume && statePath != "" {
+		if st, err := state.Load(statePath); err == nil && st.Set == setPath {
+			resumed = &st
+			if st.BPM >= 20 && st.BPM <= 300 {
+				s.Clock.FreeBPM = st.BPM // free time drifts around the last tempo
+			}
+		}
+	}
+	first := 0
+	if resumed != nil && resumed.Scene >= 0 && resumed.Scene < len(s.Scenes) {
+		first = resumed.Scene
 	}
 
 	// Where the picture goes: chosen before anything starts, so a wrong
@@ -161,7 +195,10 @@ func runPlay(o playOptions) error {
 	actions := make(chan control.Action, 64)
 	var current atomic.Pointer[status.Snapshot]
 	var term *tea.Program
-	logf := func(t float64, line string) { fmt.Printf("%s  %s\n", clockTime(t), line) }
+	logf := func(t float64, line string) {
+		fmt.Printf("%s  %s\n", clockTime(t), line)
+		file.Line(clockTime(t) + "  " + line)
+	}
 	// The log's lines wait here for the status to print them, so drawing
 	// never waits for the terminal.
 	var logMu sync.Mutex
@@ -176,6 +213,7 @@ func runPlay(o playOptions) error {
 	useTerm := isTerminal(os.Stdin) && isTerminal(os.Stdout)
 	if useTerm {
 		logf = func(t float64, line string) {
+			file.Line(clockTime(t) + "  " + line)
 			logMu.Lock()
 			defer logMu.Unlock()
 			logLines = append(logLines, clockTime(t)+"  "+line)
@@ -190,8 +228,12 @@ func runPlay(o playOptions) error {
 		if err != nil {
 			return err
 		}
-		in, err := audioin.Open(b, o.input, func(line string) { logf(time.Since(startedAt).Seconds(), line) })
-		if err != nil {
+		inputLog := func(line string) { logf(time.Since(startedAt).Seconds(), line) }
+		var in *audioin.Input
+		if resumed != nil && resumed.InputUID != "" {
+			// Even if it isn't there now: it's looked for.
+			in = audioin.Resume(b, audioin.Device{UID: resumed.InputUID, Name: resumed.InputName}, inputLog)
+		} else if in, err = audioin.Open(b, o.input, inputLog); err != nil {
 			return err
 		}
 		src = &live{in: in}
@@ -210,8 +252,14 @@ func runPlay(o playOptions) error {
 		_ = src.close()
 		return err
 	}
-	first := sh.Status(time.Now())
-	current.Store(&first)
+	if resumed != nil {
+		sh.Resume(*resumed)
+		logf(0, fmt.Sprintf("resumed after a crash, at scene %d/%d %q", first+1, len(s.Scenes), s.Scenes[first].Name))
+	} else if o.resume {
+		logf(0, "resumed after a crash, from the start (no saved state for this Set)")
+	}
+	firstStatus := sh.Status(time.Now())
+	current.Store(&firstStatus)
 	if useTerm {
 		term = tea.NewProgram(status.NewModel(
 			func() status.Snapshot {
@@ -234,15 +282,49 @@ func runPlay(o playOptions) error {
 		logf(0, "couldn't keep the Mac awake (caffeinate): "+err.Error())
 	}
 
-	prepare := func(w, h int) (*assets.Assets, error) {
-		start := time.Now()
-		a, err := assets.Load(s, w, h, font, nil)
-		if err == nil {
-			logf(0, fmt.Sprintf("loaded the Set's images at %dx%d in %.1f s (%d MB)",
-				w, h, time.Since(start).Seconds(), a.Bytes()>>20))
+	// Live, the state is saved whenever it changes (and every 10 s for the
+	// tempo), off the drawing thread.
+	saves := make(chan state.State, 1)
+	savingDone := make(chan struct{})
+	go func() {
+		defer close(savingDone)
+		for st := range saves {
+			if err := state.Save(statePath, st); err != nil {
+				logf(0, "couldn't save the state: "+err.Error())
+			}
 		}
-		return a, err
+	}()
+	var lastSaved state.State
+	var lastSaveAt time.Time
+	save := func(now time.Time) {
+		if !o.live() || statePath == "" {
+			return
+		}
+		st := sh.State()
+		st.Set = setPath
+		d := src.device()
+		st.InputUID, st.InputName = d.UID, d.Name
+		bpm := st.BPM
+		st.BPM = lastSaved.BPM // compared without the tempo
+		if st == lastSaved && now.Sub(lastSaveAt) < 10*time.Second {
+			return
+		}
+		st.BPM = bpm
+		lastSaved, lastSaveAt = st, now
+		st.Saved = now
+		select {
+		case <-saves: // an older one not written yet: this replaces it
+		default:
+		}
+		saves <- st
 	}
+
+	var loadStart time.Time
+	prepare := func(w, h int, to assets.Loaded) error {
+		loadStart = time.Now()
+		return assets.Each(s, w, h, font, first, to)
+	}
+	frames := runlog.Frames{Memory: memoryInUse}
 	started := false
 	next := func(w, h int, keys []string) (compose.Draw, error) {
 		if !started {
@@ -273,16 +355,40 @@ func runPlay(o playOptions) error {
 		st := sh.Status(now)
 		st.Source, st.InputLost = src.name(), src.lost()
 		current.Store(&st)
+		save(now)
+		if line, ok := frames.Frame(now); ok {
+			logf(t, line)
+		}
 		if src.ended(t) {
 			return compose.Draw{}, ebiten.Termination // the recording ended
 		}
 		return d, nil
 	}
 
-	game, err := screen.NewGame(prepare, next)
+	game, err := screen.NewGame(prepare, next, len(s.Scenes), first)
 	if err != nil {
 		_ = src.close()
 		return err
+	}
+	sh.Ready(game.Loaded)
+	game.Done = func(err error) {
+		if err != nil {
+			logf(0, "some scenes won't show: "+err.Error())
+			return
+		}
+		logf(0, fmt.Sprintf("loaded every scene's images in %.1f s", time.Since(loadStart).Seconds()))
+	}
+	// A panic while drawing goes to the log with the show's state, so it
+	// can be reproduced at home. (The supervisor then restarts the player.)
+	crash := func(r any) {
+		var snap any
+		if c := current.Load(); c != nil {
+			snap = c
+		}
+		file.Crash(r, debug.Stack(), snap)
+		if term != nil {
+			term.Kill() // the terminal as it was
+		}
 	}
 	termDone := make(chan struct{})
 	if term != nil {
@@ -303,7 +409,7 @@ func runPlay(o playOptions) error {
 		ebiten.SetCursorMode(ebiten.CursorModeHidden)
 	}
 	start := time.Now()
-	err = ebiten.RunGame(game)
+	err = ebiten.RunGame(guarded{game, crash})
 	if errors.Is(err, screen.ErrQuit) {
 		err = nil
 	}
@@ -317,6 +423,44 @@ func runPlay(o playOptions) error {
 			fmt.Println(line)
 		}
 	}
+	if err != nil {
+		err = playingError{err}
+	}
+	close(saves)
+	<-savingDone
+	file.Line(frames.Summary())
 	fmt.Printf("played %s\n", clockTime(time.Since(start).Seconds()))
 	return err
+}
+
+// guarded is the game, with panics in Update and Draw handed to crash
+// before they end the program.
+type guarded struct {
+	*screen.Game
+	crash func(any)
+}
+
+func (g guarded) Update() error {
+	defer g.recover()
+	return g.Game.Update()
+}
+
+func (g guarded) Draw(screen *ebiten.Image) {
+	defer g.recover()
+	g.Game.Draw(screen)
+}
+
+func (g guarded) recover() {
+	if r := recover(); r != nil {
+		g.crash(r)
+		panic(r)
+	}
+}
+
+// memoryInUse is the memory the Go runtime holds from the system and hasn't
+// given back.
+func memoryInUse() uint64 {
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return m.Sys - m.HeapReleased
 }

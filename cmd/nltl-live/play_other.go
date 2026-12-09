@@ -4,6 +4,8 @@ package main
 
 import "errors"
 
-func runPlay(playOptions) error {
-	return errors.New("play only works on macOS so far")
-}
+var errOnlyMacOS = errors.New("play only works on macOS so far")
+
+func runPlay(playOptions) error { return errOnlyMacOS }
+
+func runSupervised(playOptions) error { return errOnlyMacOS }

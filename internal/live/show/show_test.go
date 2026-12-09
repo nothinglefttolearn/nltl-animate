@@ -12,6 +12,7 @@ import (
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/clock"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/control"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/set"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/state"
 	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
 )
 
@@ -169,5 +170,44 @@ func TestStatus(t *testing.T) {
 	if st.Set != "/sets/gig.yaml" || st.Scenes != 3 || st.Look != "single · muted · steady" || st.Next != "notebook" ||
 		st.Source != "/mixes/mix.wav" || st.Position != 4 || st.FreeBPM != 100 || st.Level == 0 || st.TextAt != 64 {
 		t.Errorf("status %+v", st)
+	}
+}
+
+func TestResumeAndState(t *testing.T) {
+	var l logged
+	sh, err := New(testSet(), "Scarlett", l.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh.Resume(state.State{Scene: 2, Hold: true, Intensity: 0.5, BPM: 131})
+	sh.Frame(0, 64, 36)
+	got := sh.State()
+	want := state.State{Set: "/sets/gig.yaml", Scene: 2, Hold: true, Intensity: 0.5, BPM: 131}
+	if got != want {
+		t.Errorf("state %+v, want %+v", got, want)
+	}
+	if !l.has(`scene 3/3 "cutouts"`) {
+		t.Errorf("log %q", l.lines)
+	}
+	// Once it locks, the tempo saved is the beat's.
+	sh.Feed(kicks(128, 0, 30))
+	play(sh, 0, 30, nil)
+	if bpm := sh.State().BPM; math.Abs(bpm-128) > 1 {
+		t.Errorf("saved tempo %g, want about 128", bpm)
+	}
+}
+
+func TestWaitsForLoading(t *testing.T) {
+	var l logged
+	sh, err := New(testSet(), "mix.wav", l.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh.Ready(func(scene int) bool { return scene == 0 })
+	sh.Frame(0, 64, 36)
+	sh.Act(control.Next, time.Now())
+	sh.Frame(0.1, 64, 36)
+	if sh.State().Scene != 0 || !l.has(`scene 2/3 "notebook" is still loading`) {
+		t.Errorf("scene %d, log %q", sh.State().Scene, l.lines)
 	}
 }

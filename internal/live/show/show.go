@@ -16,6 +16,7 @@ import (
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/director"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/follow"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/set"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/state"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/status"
 )
 
@@ -41,6 +42,8 @@ type Show struct {
 	lastMode     clock.Mode
 	lastInstance int
 	lastTapped   bool
+	// bpm is the last tempo the clock kept with a beat (0: none yet).
+	bpm float64
 }
 
 // New plays s, with the audio from source (a file name or an input's name,
@@ -55,6 +58,24 @@ func New(s *set.Set, source string, log Logger) (*Show, error) {
 		dir: director.New(s), players: compose.NewPlayers(s),
 		lastMode: clock.Mode(-1),
 	}, nil
+}
+
+// Ready tells the show which scenes' images are loaded: it only moves to
+// those (see director.Director.Ready).
+func (sh *Show) Ready(ready func(scene int) bool) { sh.dir.Ready(ready) }
+
+// Resume carries on from a saved state: its scene, hold, blackout and
+// intensity. Call it before the first Frame. (Its tempo is for the Set's
+// free time, set before New.)
+func (sh *Show) Resume(st state.State) {
+	sh.dir.Resume(st.Scene, st.Hold, st.Blackout, st.Intensity)
+	sh.bpm = st.BPM
+}
+
+// State is the show as of the last Frame, to save for a resume.
+func (sh *Show) State() state.State {
+	ctl := sh.dir.Controls()
+	return state.State{Set: sh.set.Path, Scene: sh.now.Scene, Hold: ctl.Hold, Blackout: ctl.Blackout, Intensity: ctl.Intensity, BPM: sh.bpm}
 }
 
 // Feed adds mono audio at beat.SampleRate, following what came before.
@@ -91,6 +112,12 @@ func (sh *Show) Frame(t float64, w, h int) compose.Draw {
 	sh.pending = sh.pending[:0]
 	now := sh.dir.At(st)
 	sh.st, sh.now = st, now
+	if st.Mode != clock.Free {
+		sh.bpm = st.Rate * 60
+	}
+	if b := sh.dir.Blocked(); b >= 0 {
+		sh.log(t, fmt.Sprintf("scene %d/%d %q is still loading", b+1, len(sh.set.Scenes), sh.set.Scenes[b].Name))
+	}
 
 	if st.Mode != sh.lastMode {
 		sh.lastMode = st.Mode
