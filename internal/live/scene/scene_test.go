@@ -75,7 +75,7 @@ func TestBlend(t *testing.T) {
 
 func TestPlace(t *testing.T) {
 	// No movement at zoom 1: the image fills the frame exactly.
-	if q := Place(motion.Pose{Zoom: 1}, 1920, 1080); q != (Quad{0, 0, 1920, 1080}) {
+	if q := Place(motion.Pose{Zoom: 1}, 1920, 1080); q != (Quad{Width: 1920, Height: 1080}) {
 		t.Errorf("still: %+v", q)
 	}
 	// Zoomed in 10% about the center.
@@ -138,7 +138,7 @@ func TestSingleSwitchesLikeNltlAnimate(t *testing.T) {
 	sc := single(t, "shifting", 5) // shade 15%
 	// nltl-animate's order, one frame per switch, and its shades.
 	want := layout.Sequence(5, 40, 1, sc.Seed)
-	shader := sc.Motion.Shader(sc.Seed)
+	shader := sc.Motion.Variety(sc.Seed)
 	// The scene starts at beat 10: appearances count from its start.
 	p := NewPlayer(sc)
 	p.Frame(clock.State{Beat: 10}, 1920, 1080)
@@ -195,7 +195,7 @@ func TestLayers(t *testing.T) {
 	if len(f.Layers) != 3 {
 		t.Fatalf("%d layers", len(f.Layers))
 	}
-	shader := sc.Motion.Shader(sc.Seed)
+	shader := sc.Motion.Variety(sc.Seed)
 	for i, l := range f.Layers {
 		// Each layer is its own image, a third of a cycle behind the last,
 		// with its own shade, as nltl-animate's layers.
@@ -255,5 +255,56 @@ func TestIntensity(t *testing.T) {
 	p.SetIntensity(-1)
 	if p.intensity != 0 {
 		t.Error("negative intensity")
+	}
+}
+
+// Flips and reframes come from the same appearances as nltl-animate's, and
+// the intensity scales them like the shade.
+func TestSingleFlipsAndReframes(t *testing.T) {
+	sc := single(t, "scattered", 3)
+	v := sc.Motion.Variety(sc.Seed)
+	p := NewPlayer(sc)
+	p.Frame(clock.State{Beat: 0}, 1920, 1080)
+	var flipped, closer int
+	for k := range 40 {
+		f := p.Frame(clock.State{Beat: float64(k)*4 + 1}, 1920, 1080)
+		l, a := f.Layers[0], v.At(k, 0)
+		move := Place(get(t, "scattered").PoseFromTurns(p.osc.Turns(0), 1920, 1080), 1920, 1080)
+		if l.Quad != move.Show(a) || l.Gain != a.Gain {
+			t.Fatalf("appearance %d: %+v, want the motion's quad showing %+v", k, l.Quad, a)
+		}
+		// The view fills the motion's quad: the image reaches past it.
+		if l.Quad.Left > move.Left+1e-9 || l.Quad.Top > move.Top+1e-9 ||
+			l.Quad.Left+l.Quad.Width < move.Left+move.Width-1e-9 || l.Quad.Top+l.Quad.Height < move.Top+move.Height-1e-9 {
+			t.Fatalf("appearance %d: %+v doesn't cover %+v", k, l.Quad, move)
+		}
+		if l.Quad.FlipX || l.Quad.FlipY {
+			flipped++
+		}
+		if l.Quad.Width > move.Width+1e-9 {
+			closer++
+		}
+	}
+	if flipped < 10 || flipped > 30 || closer < 35 {
+		t.Errorf("40 appearances: %d flipped (want about half), %d closer", flipped, closer)
+	}
+
+	// At intensity 0, plain.
+	p.SetIntensity(0)
+	l := p.Frame(clock.State{Beat: 200}, 1920, 1080).Layers[0]
+	if l.Quad.FlipX || l.Quad.FlipY || l.Gain != 1 || l.Quad != (Quad{Width: 1920, Height: 1080}) {
+		t.Errorf("intensity 0: %+v", l)
+	}
+}
+
+func TestQuadShow(t *testing.T) {
+	q := Quad{Left: 10, Top: 20, Width: 100, Height: 50}
+	if got := q.Show(motion.Plain); got != q {
+		t.Errorf("plain: %+v", got)
+	}
+	a := motion.Plain
+	a.FlipX, a.View = true, motion.View{W: 0.5, H: 0.5}
+	if got, want := q.Show(a), (Quad{Left: -90, Top: 20, Width: 200, Height: 100, FlipX: true}); got != want {
+		t.Errorf("top-left quarter mirrored: %+v, want %+v", got, want)
 	}
 }

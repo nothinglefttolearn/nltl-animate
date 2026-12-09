@@ -28,7 +28,7 @@ func addRenderFlags(cmd *cobra.Command, o *renderOptions) {
 	f.StringVarP(&o.OutputDir, "output-dir", "o", o.OutputDir, "output directory (default: $"+outdir.EnvVar+" if set, else same as audio file, or first image with --no-audio)")
 	f.BoolVar(&o.Overwrite, "overwrite", o.Overwrite, "replace an existing output file without asking")
 	f.StringVarP(&o.ConfigPath, "config", "c", o.ConfigPath, "YAML config file with custom grades and motions")
-	f.Uint64Var(&o.Seed, "seed", o.Seed, "with several images or a shade: random seed for the image order and shades (0 = new each run)")
+	f.Uint64Var(&o.Seed, "seed", o.Seed, "with several images or a shade, flip or reframe: random seed for the image order and appearances (0 = new each run)")
 }
 
 // bpmFlag is --bpm: a whole number, "auto" to detect it from the audio, or
@@ -115,11 +115,11 @@ func layoutCmd(l layoutName, use, short, long string, extra func(*cobra.Command,
 }
 
 // addSwitchFlags registers the flags for layouts that switch between several
-// images, or shades, over time (single and grid).
+// images, or appearances, over time (single and grid).
 func addSwitchFlags(cmd *cobra.Command, o *renderOptions) {
 	f := cmd.Flags()
-	f.IntVar(&o.Hold, "hold", o.Hold, "with several images or a shade: frames to show each image for (default: 1 beat, or 15 without a tempo)")
-	f.Float64Var(&o.HoldBeats, "hold-beats", o.HoldBeats, "with several images or a shade: beats to show each image for (needs --bpm with --no-audio)")
+	f.IntVar(&o.Hold, "hold", o.Hold, "with several images or a shade, flip or reframe: frames to show each image for (default: 1 beat, or 15 without a tempo)")
+	f.Float64Var(&o.HoldBeats, "hold-beats", o.HoldBeats, "with several images or a shade, flip or reframe: beats to show each image for (needs --bpm with --no-audio)")
 }
 
 func gridCmd() *cobra.Command {
@@ -137,8 +137,9 @@ image twice in a row), every beat with --bpm or as set by --hold/--hold-beats:
   --tiles mixed   each tile shows a different image and switches on its own
                   sequence (all tiles switch at the same moments)
 
-With a motion that has a shade (e.g. --motion shifting), every tile gets its
-own lighter or darker shade at every switch, even with a single image.
+With a motion that has a shade, flip or reframe (e.g. --motion shifting or
+scattered), every tile gets its own at every switch, even with a single
+image.
 
 Every run prints its --seed so a clip can be reproduced exactly.
 
@@ -172,8 +173,8 @@ One copy passes every --beats beats (at the detected tempo unless --bpm is
 given); with --bpm disable, or a silent loop without --bpm, it passes --speed
 copies per second instead. --vanish moves the vanishing point to the right to fill more
 of the frame. The motion and grade are applied over the result; a motion
-with a shade (e.g. --motion shifting) makes every car a little lighter or
-darker.
+with a shade, flip or reframe (e.g. --motion shifting or scattered) gives
+every car its own.
 
 With --no-audio, the silent clip loops seamlessly: it lasts while one copy of
 each image passes (at least 3 seconds with a single image), with the speed
@@ -208,8 +209,8 @@ against each other. --spread sets how far apart: 1 (the default) spreads
 them evenly, so with 3 layers each is a third of a breath behind the last;
 0 moves them all together. A stronger motion (e.g. --motion drift or
 nervous) makes the layers move further apart. The pulse and grade are
-applied once over the stacked frame; a motion with a shade (e.g. --motion
-shifting) makes every layer a little lighter or darker.
+applied once over the stacked frame; a motion with a shade, flip or
+reframe (e.g. --motion shifting or scattered) gives every layer its own.
 
 Usually 2 to 4 images that sit well together, but any number works.
 

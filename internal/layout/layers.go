@@ -25,8 +25,9 @@ type LayersOptions struct {
 	// see motion.AssumedBPM).
 	Motion motion.Motion
 	BPM    int
-	// Shade gives every layer its own shade for the whole clip.
-	Shade motion.Shader
+	// Variety gives every layer its own shade, flip and reframe for the
+	// whole clip.
+	Variety motion.Variety
 }
 
 func DefaultLayersOptions() LayersOptions {
@@ -50,7 +51,7 @@ type Layers struct {
 	w, h   int
 	images []*image.RGBA
 	phases []float64
-	shades []float32
+	looks  []motion.Appearance
 	opts   LayersOptions
 }
 
@@ -70,7 +71,7 @@ func NewLayers(imgs []*image.RGBA, opts LayersOptions) (*Layers, error) {
 	l := &Layers{w: b.Dx(), h: b.Dy(), images: imgs, opts: opts}
 	for i := range imgs {
 		l.phases = append(l.phases, LayerPhase(i, len(imgs), opts.Spread))
-		l.shades = append(l.shades, float32(opts.Shade.Gain(i, 0)))
+		l.looks = append(l.looks, opts.Variety.At(i, 0))
 	}
 	return l, nil
 }
@@ -93,7 +94,7 @@ func (l *Layers) RenderFrame(dst *image.RGBA, i int) {
 		// Zoom, fills the frame: see motion.MoveFilter.
 		left := w/2 - p.Zoom*(w/2+p.X)
 		top := h/2 - p.Zoom*(h/2+p.Y)
-		drawBilinear(dst, img, left, top, w*p.Zoom, h*p.Zoom, 1, l.shades[k])
+		drawAppearance(dst, img, l.looks[k], left, top, w*p.Zoom, h*p.Zoom, 1)
 	}
 }
 

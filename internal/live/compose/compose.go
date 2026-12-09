@@ -127,11 +127,19 @@ func renderScene(bg color.RGBA, sc Scene, a *assets.Assets, rng *rand.Rand) *ima
 	return look.Grade(img, sc.Frame.Look, rng)
 }
 
-// drawQuad draws src (the output's size) scaled and moved to q, over dst.
+// drawQuad draws src (the output's size) scaled and moved to q, and
+// mirrored as q says, over dst.
 func drawQuad(dst, src *image.RGBA, q scene.Quad) {
 	sx := q.Width / float64(src.Bounds().Dx())
 	sy := q.Height / float64(src.Bounds().Dy())
-	m := f64.Aff3{sx, 0, q.Left, 0, sy, q.Top}
+	tx, ty := q.Left, q.Top
+	if q.FlipX {
+		sx, tx = -sx, q.Left+q.Width
+	}
+	if q.FlipY {
+		sy, ty = -sy, q.Top+q.Height
+	}
+	m := f64.Aff3{sx, 0, tx, 0, sy, ty}
 	draw.BiLinear.Transform(dst, m, src, src.Bounds(), draw.Over, nil)
 }
 

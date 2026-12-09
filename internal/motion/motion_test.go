@@ -170,6 +170,8 @@ func TestBuiltInsShowEveryDial(t *testing.T) {
 		"hard pulse":   func(m Motion) bool { return m.Pulse >= 10 },
 		"fast pulse":   func(m Motion) bool { return m.PulseBeats <= 1 },
 		"shade":        func(m Motion) bool { return m.Shade >= 10 },
+		"flip":         func(m Motion) bool { return m.Flip >= 25 },
+		"reframe":      func(m Motion) bool { return m.Reframe >= 50 },
 	}
 	for what, ok := range stars {
 		if !slices.ContainsFunc(Names(), func(n string) bool { m, _ := Get(n); return ok(m) }) {
@@ -178,23 +180,23 @@ func TestBuiltInsShowEveryDial(t *testing.T) {
 	}
 }
 
-func TestShaderOff(t *testing.T) {
+func TestVarietyOff(t *testing.T) {
 	still, _ := Get("still")
-	s := still.Shader(7)
+	s := still.Variety(7)
 	if s.On() {
-		t.Error("a motion without shade should give a Shader that is off")
+		t.Error("a motion without shade should give a Variety that is off")
 	}
 	if got := s.Gain(3, 0); got != 1 {
 		t.Errorf("Gain with no shade = %v, want 1", got)
 	}
-	if (Shader{}).On() {
-		t.Error("the zero Shader should be off")
+	if (Variety{}).On() {
+		t.Error("the zero Variety should be off")
 	}
 }
 
-func TestShaderGains(t *testing.T) {
+func TestVarietyGains(t *testing.T) {
 	m, _ := Get("shifting") // 15%
-	s := m.Shader(42)
+	s := m.Variety(42)
 	if !s.On() {
 		t.Fatal("shifting should shade")
 	}
@@ -221,7 +223,7 @@ func TestShaderGains(t *testing.T) {
 			t.Errorf("period %d: want both lighter and darker shades", period)
 		}
 	}
-	if s.Gain(0, 0) == m.Shader(43).Gain(0, 0) {
+	if s.Gain(0, 0) == m.Variety(43).Gain(0, 0) {
 		t.Error("a different seed should give different shades")
 	}
 	if s.Gain(0, 0) == s.Gain(1, 0) {

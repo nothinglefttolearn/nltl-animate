@@ -67,8 +67,10 @@ several images, switches between them at random (never the same image twice
 in a row), every beat or as set by --hold/--hold-beats. The tempo is
 detected from the audio unless --bpm gives it. With a motion that has a
 shade (e.g. --motion shifting), every image shown is a little lighter or
-darker than the last, so even a single image changes on every switch. Every
-run prints its --seed so a clip can be reproduced exactly.
+darker than the last; with a flip or reframe (e.g. --motion scattered), some
+are mirrored or upside down and each shows a part of the image closer up.
+So even a single image changes on every switch. Every run prints its --seed
+so a clip can be reproduced exactly.
 
 With --no-audio, every argument is an image and the clip is silent and loops
 seamlessly: it lasts one pass through the images (each shown once, in a
@@ -78,8 +80,8 @@ Every clip has a layout, a grade and a motion, chosen separately:
   layout   how the images are arranged: single (this command), or the
            grid, train and layers subcommands
   --grade  how the picture looks (color, softness, vignette, grain)
-  --motion how the picture moves with the beat (breath, shake, pulse, and
-           shade: every image shown a little lighter or darker)
+  --motion how the picture moves with the beat (breath, shake, pulse), and
+           how every image shown differs (shade, flip, reframe)
 Run "nltl-animate grades" and "nltl-animate motions" to see what each does.
 
 Every layout takes one or more images. With no arguments, an interactive
@@ -307,7 +309,10 @@ frame, rates are in beats (at the track's detected tempo without --bpm, or
   shake   how far the frame drifts and jitters
   pulse   how much the brightness swells, once every pulse_beats
   shade   how much lighter or darker each image shown (each switch, grid
-          tile or train car) can be, picked at random`,
+          tile or train car) can be, picked at random
+  flip    the chance that an image shown is mirrored, upside down or both
+  reframe how much closer each image shown can be: a part of it, picked at
+          random, fills the picture (100 is up to 2x closer)`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true

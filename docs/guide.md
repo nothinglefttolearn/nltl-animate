@@ -5,7 +5,7 @@ The full description of what nltl-animate can do. For a quick start, see the [RE
 - [Commands](#commands)
 - [Layouts](#layouts): [switching images](#switching-between-images-single-and-grid), [single](#single), [grid](#grid), [train](#train), [layers](#layers)
 - [Grades](#grades)
-- [Motions](#motions), [shade](#shade)
+- [Motions](#motions), [shade](#shade), [flip and reframe](#flip-and-reframe)
 - [Custom grades and motions](#custom-grades-and-motions)
 - [Tempo](#tempo)
 - [Silent loops](#silent-loops---no-audio)
@@ -97,7 +97,7 @@ The example above uses `--vanish 0.75 --offset 1`, which spreads the copies out 
 
 The images stacked on top of each other, each filling the frame like single: the first image at the bottom, the last on top. Use PNGs with transparency (cut-outs, or notebook pages lifted with nltl-image-gen's `nltl-scan --square`) so the layers below show through; `--bg` shows where none of them cover the frame.
 
-Every layer gets the motion's breath and shake on its own: the same tempo and strength, but started at a different point, so the layers drift and breathe against each other while all keeping the beat. `--spread` sets how far apart they are: `1` (the default) spreads them evenly through the cycle, so with three layers each is a third of a breath behind the last; `0` moves them all together, like a single picture. The motion sets how far they move, so a stronger one (`nervous` for drift, `drift` or `restless` for breath) pulls them further apart. The pulse and grade are applied once over the stacked frame, and with a shade every layer gets its own brightness.
+Every layer gets the motion's breath and shake on its own: the same tempo and strength, but started at a different point, so the layers drift and breathe against each other while all keeping the beat. `--spread` sets how far apart they are: `1` (the default) spreads them evenly through the cycle, so with three layers each is a third of a breath behind the last; `0` moves them all together, like a single picture. The motion sets how far they move, so a stronger one (`nervous` for drift, `drift` or `restless` for breath) pulls them further apart. The pulse and grade are applied once over the stacked frame, and with a shade, flip or reframe every layer gets its own.
 
 ```bash
 nltl-animate layers --bpm 120 demo.wav a.png b.png c.png                     # three layers, evenly spread
@@ -105,7 +105,7 @@ nltl-animate layers --motion nervous --bg '#243447' demo.wav a.png b.png c.png
 nltl-animate layers --spread 0.3 demo.wav back.jpg middle.png front.png        # closer together
 ```
 
-Three images that complement each other is the usual, but any number works. Images keep the order you give them; `--seed` only picks shades.
+Three images that complement each other is the usual, but any number works. Images keep the order you give them; `--seed` only picks shades, flips and reframes.
 
 ## Grades
 
@@ -147,17 +147,20 @@ A motion is everything that moves in time with the beat. Strengths are percentag
 | `pulse` | 0 to 100 | how much the brightness swells, % |
 | `pulse_beats` | > 0 | beats per pulse |
 | `shade` | 0 to 50 | how much lighter or darker each image shown can be, % |
+| `flip` | 0 to 100 | the chance that each image shown is mirrored, upside down or both, % |
+| `reframe` | 0 to 200 | how much closer each image shown can be, %: a part of it fills the picture (100 is up to 2x) |
 
-| Motion | breath | breath_beats | shake | pulse | pulse_beats | shade | |
-|--------|-------:|-------------:|------:|------:|------------:|-----:|---|
-| `still` | 0 | — | 0 | 0 | — | 0 | No movement at all (suggested for photographs) |
-| `gentle` | 0.5 | 16 | 0.1 | 1 | 8 | 0 | Slow, barely-there drift |
-| `steady` | 1 | 8 | 0.2 | 2 | 4 | 0 | Noticeable breathing that keeps time (default) |
-| `restless` | 1.5 | 4 | 0.3 | 4 | 2 | 0 | Fast, deep breathing and a strong pulse |
-| `drift` | 4 | 32 | 0 | 0 | — | 0 | A deep, very slow zoom and nothing else |
-| `nervous` | 0.5 | 8 | 1.5 | 1 | 4 | 0 | A strong shake over light breathing |
-| `pound` | 1 | 2 | 0.2 | 12 | 1 | 0 | A hard pulse on every beat |
-| `shifting` | 1 | 8 | 0.2 | 2 | 4 | 15 | Steady, with every image a little lighter or darker |
+| Motion | breath | breath_beats | shake | pulse | pulse_beats | shade | flip | reframe | |
+|--------|-------:|-------------:|------:|------:|------------:|-----:|-----:|--------:|---|
+| `still` | 0 | — | 0 | 0 | — | 0 | 0 | 0 | No movement at all (suggested for photographs) |
+| `gentle` | 0.5 | 16 | 0.1 | 1 | 8 | 0 | 0 | 0 | Slow, barely-there drift |
+| `steady` | 1 | 8 | 0.2 | 2 | 4 | 0 | 0 | 0 | Noticeable breathing that keeps time (default) |
+| `restless` | 1.5 | 4 | 0.3 | 4 | 2 | 0 | 0 | 0 | Fast, deep breathing and a strong pulse |
+| `drift` | 4 | 32 | 0 | 0 | — | 0 | 0 | 0 | A deep, very slow zoom and nothing else |
+| `nervous` | 0.5 | 8 | 1.5 | 1 | 4 | 0 | 0 | 0 | A strong shake over light breathing |
+| `pound` | 1 | 2 | 0.2 | 12 | 1 | 0 | 0 | 0 | A hard pulse on every beat |
+| `shifting` | 1 | 8 | 0.2 | 2 | 4 | 15 | 0 | 0 | Steady, with every image a little lighter or darker |
+| `scattered` | 1 | 8 | 0.2 | 2 | 4 | 0 | 50 | 60 | Steady, with images often flipped and seen closer up |
 
 The frame is always zoomed in just enough that the breath and shake never show the image's edges.
 
@@ -172,6 +175,21 @@ nltl-animate grid --n 3 --motion shifting --bpm 120 demo.wav cover.png
 ```
 
 <img src="examples/shade.gif" width="240" alt="A 3×3 grid of the same image, each tile a little lighter or darker, changing on every beat">
+
+### Flip and reframe
+
+Like the shade, these make every image shown different from the last, so a few images go a lot further. They change the same things the shade does: each switch in single, each tile at each switch in grid, each car of the train, and each layer of layers. A single image with a flip or reframe switches like several images do.
+
+- **Flip**: the chance that an image shown is mirrored left to right, turned upside down, or both (half way round), each equally likely. At `flip: 100` every image is one of the three; at `flip: 50`, half of them. Text and faces read backwards when mirrored, which can be part of the look.
+- **Reframe**: each image shown is a random part of it, closer up, filling the picture: anywhere from the whole image to `1 + reframe/100` times closer. At `reframe: 100`, up to twice as close. The images are fitted to the frame first, so the closest views are softer.
+
+There are no quarter turns: nltl-live fills screens that aren't square, where a picture turned on its side wouldn't fill the frame. Both follow `--seed`, and each dial picks at random on its own, so turning up one never changes what the others pick.
+
+```bash
+nltl-animate grid --n 3 --motion scattered --bpm 120 demo.wav cover.png
+```
+
+<img src="examples/scattered.gif" width="240" alt="A 3×3 grid of the same image, each tile showing a different part of it, some mirrored or upside down, changing on every beat">
 
 ## Custom grades and motions
 
@@ -219,11 +237,11 @@ Detection is built in (no extra tools beyond ffmpeg) and gives a whole-number BP
 With `--no-audio` there is no audio file: every argument is an image, and the output is a silent clip that loops seamlessly when played on repeat. It works with every layout, saved next to the first image.
 
 - **Several images (single, grid):** the clip is one pass through the images. They are shuffled once (by `--seed`) and each is shown once, for `--hold`/`--hold-beats`, so playing it on repeat shows the same sequence over and over, with the loop point falling exactly on an image switch. With `--tiles mixed` there is one step per image, and every tile also changes image at the loop point.
-- **One image (single, grid):** 3 seconds, long enough for the motion's breath and shake to read as movement. With a shade, it is rounded up to whole switches.
+- **One image (single, grid):** 3 seconds, long enough for the motion's breath and shake to read as movement. With a shade, flip or reframe, it is rounded up to whole switches.
 - **layers:** 3 seconds, like one image.
 - **train:** as long as it takes one car per image to pass (at least 3 seconds with one image), so the loop is one pass of the shuffled order. The speed is nudged slightly so that is a whole number of frames, and the last frame leads straight back into the first.
 
-Shades repeat with the loop, so no tile or car changes brightness at the loop point. The motion's breath, shake and pulse are not matched up at the loop point; they are jumpy anyway. With no audio there is nothing to detect a tempo from: `--bpm <number>` sets the tempo of the motion and switching, and without it the motion runs at 120 BPM and images switch every half second. `--bpm auto` needs audio. `--preview` stops at 10 seconds, which cuts long loops short.
+Shades, flips and reframes repeat with the loop, so no tile or car changes at the loop point. The motion's breath, shake and pulse are not matched up at the loop point; they are jumpy anyway. With no audio there is nothing to detect a tempo from: `--bpm <number>` sets the tempo of the motion and switching, and without it the motion runs at 120 BPM and images switch every half second. `--bpm auto` needs audio. `--preview` stops at 10 seconds, which cuts long loops short.
 
 ```bash
 nltl-animate --no-audio cover.jpg                                    # 3s loop
@@ -241,7 +259,7 @@ With a preview, a short low-quality render is saved as `nltl_animate_preview.mp4
 
 - **Render the full clip**: the preview is deleted and the full clip renders with the same settings.
 - **Change grade or motion**: just that page again, then a new preview.
-- **Same settings, new seed**: a new image order and new shades (offered only when the clip has several images or a shade).
+- **Same settings, new seed**: a new image order and new shades, flips and reframes (offered only when the clip has several images or a shade, flip or reframe).
 - **Change something else**: the whole form again, with your current choices filled in.
 - **Quit**: the preview is kept.
 

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
 	"github.com/nothinglefttolearn/nltl-animate/internal/outdir"
 )
 
@@ -163,7 +164,7 @@ func TestLayersShowEveryImageAtOnce(t *testing.T) {
 	if got, want := o.layoutSummary(), "layers — 3 images stacked, the first at the bottom, each moving on its own (spread 1)"; got != want {
 		t.Errorf("summary %q, want %q", got, want)
 	}
-	o.Shaded, o.Layers.Spread = true, 0
+	o.Varied, o.Layers.Spread = "shade", 0
 	if !o.seeded() || o.steps() {
 		t.Error("shaded layers use the seed but still do not step")
 	}
@@ -641,14 +642,14 @@ func TestLoopFrames(t *testing.T) {
 		{"train several images", func(o *renderOptions) { o.Layout, o.ImagePaths = layoutTrain, []string{"a", "b"} }, 40},
 		// A shaded single image cycles through shades: whole switches, at
 		// least oneImageLoopSeconds.
-		{"one image shaded", func(o *renderOptions) { o.Shaded = true }, 6 * defaultHoldFrames},
-		{"one image shaded at a bpm", func(o *renderOptions) { o.Shaded, o.BPM = true, 138 }, 7 * 13},
-		{"grid one image shaded", func(o *renderOptions) { o.Layout, o.Shaded = layoutGrid, true }, 90},
-		{"several images shaded", func(o *renderOptions) { o.ImagePaths, o.Shaded = []string{"a", "b"}, true }, 2 * defaultHoldFrames},
-		{"train shaded", func(o *renderOptions) { o.Layout, o.Shaded = layoutTrain, true }, 100},
+		{"one image shaded", func(o *renderOptions) { o.Varied = "shade" }, 6 * defaultHoldFrames},
+		{"one image shaded at a bpm", func(o *renderOptions) { o.Varied, o.BPM = "shade", 138 }, 7 * 13},
+		{"grid one image shaded", func(o *renderOptions) { o.Layout, o.Varied = layoutGrid, "shade" }, 90},
+		{"several images shaded", func(o *renderOptions) { o.ImagePaths, o.Varied = []string{"a", "b"}, "shade" }, 2 * defaultHoldFrames},
+		{"train shaded", func(o *renderOptions) { o.Layout, o.Varied = layoutTrain, "shade" }, 100},
 		{"layers", func(o *renderOptions) { o.Layout, o.ImagePaths = layoutLayers, []string{"a", "b", "c"} }, 90},
 		{"layers shaded", func(o *renderOptions) {
-			o.Layout, o.ImagePaths, o.Shaded, o.BPM = layoutLayers, []string{"a", "b"}, true, 120
+			o.Layout, o.ImagePaths, o.Varied, o.BPM = layoutLayers, []string{"a", "b"}, "shade", 120
 		}, 90},
 	}
 	for _, c := range cases {
@@ -764,6 +765,13 @@ func TestCLIShade(t *testing.T) {
 		})
 	}
 
+	t.Run("flip and reframe vary a single image too", func(t *testing.T) {
+		args, stdin := runCLI(t, "--motion", "scattered", audio, red)
+		if argAfter(args, "-i") != "pipe:0" || stdin != frameBytes {
+			t.Errorf("a flipped and reframed single image should stream copies: %v (stdin %s)", args, stdin)
+		}
+	})
+
 	t.Run("no shade keeps the still image", func(t *testing.T) {
 		args, _ := runCLI(t, "grid", "--n", "2", "--motion", "steady", audio, red)
 		if argAfter(args, "-i") != red {
@@ -781,12 +789,12 @@ func TestCLIShade(t *testing.T) {
 
 func TestHeadlessCommandShade(t *testing.T) {
 	o := opts(layoutSingle, "a.png")
-	o.MotionName, o.Shaded, o.Seed, o.HoldBeats, o.BPM = "shifting", true, 5, 2, 120
+	o.MotionName, o.Varied, o.Seed, o.HoldBeats, o.BPM = "shifting", "shade", 5, 2, 120
 	if got, want := o.headlessCommand(), "nltl-animate --grade muted --motion shifting --bpm 120 --hold-beats 2 --seed 5 track.wav a.png"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 	o = opts(layoutTrain, "a.png")
-	o.MotionName, o.Shaded, o.Seed = "shifting", true, 6
+	o.MotionName, o.Varied, o.Seed = "shifting", "shade", 6
 	if got, want := o.headlessCommand(), "nltl-animate train --grade muted --motion shifting --seed 6 track.wav a.png"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -878,5 +886,28 @@ func TestHeadlessCommandOutputDirFromVariable(t *testing.T) {
 	o.OutputDir, o.outputDirFrom = "/videos", outdir.EnvVar
 	if got := o.headlessCommand(); strings.Contains(got, "--output-dir") {
 		t.Errorf("a directory from %s should not become a flag: %s", outdir.EnvVar, got)
+	}
+}
+
+func TestVariedParts(t *testing.T) {
+	for _, c := range []struct {
+		shade, flip, reframe float64
+		want                 string
+	}{
+		{0, 0, 0, ""},
+		{10, 0, 0, "shade"},
+		{0, 50, 0, "flip"},
+		{0, 50, 60, "flip and reframe"},
+		{10, 50, 60, "shade, flip and reframe"},
+	} {
+		m := motion.Motion{Shade: c.shade, Flip: c.flip, Reframe: c.reframe}
+		if got := variedParts(m); got != c.want {
+			t.Errorf("%+v: %q, want %q", c, got, c.want)
+		}
+	}
+	o := opts(layoutLayers, "a.png", "b.png")
+	o.Varied, o.Seed, o.Layers.Spread = "flip and reframe", 4, 0
+	if got, want := o.layoutSummary(), "layers — 2 images stacked, the first at the bottom, moving together, a flip and reframe per layer (seed 4)"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }

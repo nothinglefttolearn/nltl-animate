@@ -15,17 +15,18 @@ import (
 // moves to a different image than it showed before, and, when there are at
 // least as many images as tiles, no two tiles show the same image at once.
 // A same mosaic (NewSameMosaic) instead shows one image in every tile at a
-// time, in the order of Sequence. With a shade, each tile at each switch is
-// a new appearance with its own shade.
+// time, in the order of Sequence. With a variety (shade, flip or reframe),
+// each tile at each switch is a new appearance with its own.
 // It implements ffmpeg.FrameSource; frames are n tiles wide and high, with
 // no gaps (see MosaicFilter for the per-tile motion).
 type Mosaic struct {
 	// Loop makes the grid repeat: after one step per image (see
 	// MosaicLoopSequence and LoopSequence), or with a single image after
-	// the frames asked for. The shades then repeat with the clip.
+	// the frames asked for. The appearances then repeat with the clip.
 	Loop bool
-	// Shade gives every tile its own shade at every switch.
-	Shade motion.Shader
+	// Variety gives every tile its own shade, flip and reframe at every
+	// switch.
+	Variety motion.Variety
 
 	n      int
 	tw, th int
@@ -44,8 +45,8 @@ func NewMosaic(imgs []*image.RGBA, n, hold int, seed uint64) (*Mosaic, error) {
 }
 
 // NewSameMosaic is a mosaic with the same image in every tile, switching
-// together. It differs from the plain grid only with a shade, which
-// gives every tile its own shade.
+// together. It differs from the plain grid only with a variety, which
+// gives every tile its own appearance.
 func NewSameMosaic(imgs []*image.RGBA, n, hold int, seed uint64) (*Mosaic, error) {
 	if len(imgs) < 1 {
 		return nil, errors.New("grid needs at least 1 image")
@@ -90,9 +91,13 @@ func (m *Mosaic) WriteFrames(w io.Writer, n int) error {
 		steps = MosaicSequence(len(m.images), nTiles, nSteps, m.seed)
 	}
 	period := shadePeriod(m.Loop, n, m.hold, nTiles)
+	var tile *image.RGBA
+	if m.Variety.On() {
+		tile = image.NewRGBA(image.Rect(0, 0, m.tw, m.th))
+	}
 	for i := range n {
 		if step := i / m.hold; i%m.hold == 0 {
-			m.compose(frame, steps[step%len(steps)], step*nTiles, period)
+			m.compose(frame, tile, steps[step%len(steps)], step*nTiles, period)
 		}
 		if _, err := w.Write(frame.Pix); err != nil {
 			return err
@@ -101,25 +106,20 @@ func (m *Mosaic) WriteFrames(w io.Writer, n int) error {
 	return nil
 }
 
-// compose draws each tile's image into frame, row by row. With a shade, tile
-// t is appearance first+t.
-func (m *Mosaic) compose(frame *image.RGBA, tiles []int, first, period int) {
+// compose draws each tile's image into frame, row by row. With a variety,
+// tile t is appearance first+t, made in tile (tile size) first.
+func (m *Mosaic) compose(frame, tile *image.RGBA, tiles []int, first, period int) {
 	rowBytes := 4 * m.tw
 	for t, idx := range tiles {
 		src := m.images[idx]
-		var shade *shadeTable
-		if m.Shade.On() {
-			shade = newShadeTable(m.Shade.Gain(first+t, period))
+		if tile != nil {
+			vary(tile, src, m.Variety.At(first+t, period))
+			src = tile
 		}
 		x0, y0 := (t%m.n)*m.tw, (t/m.n)*m.th
 		for y := range m.th {
 			d := frame.PixOffset(x0, y0+y)
-			dst, row := frame.Pix[d:d+rowBytes], src.Pix[y*src.Stride:y*src.Stride+rowBytes]
-			if shade != nil {
-				shade.copy(dst, row)
-			} else {
-				copy(dst, row)
-			}
+			copy(frame.Pix[d:d+rowBytes], src.Pix[y*src.Stride:y*src.Stride+rowBytes])
 		}
 	}
 }

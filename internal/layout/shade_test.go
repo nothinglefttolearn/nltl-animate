@@ -9,13 +9,13 @@ import (
 	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
 )
 
-func shader(t *testing.T, seed uint64) motion.Shader {
+func shader(t *testing.T, seed uint64) motion.Variety {
 	t.Helper()
 	m, ok := motion.Get("shifting")
 	if !ok {
 		t.Fatal("no shifting motion")
 	}
-	return m.Shader(seed)
+	return m.Variety(seed)
 }
 
 // shaded is src with gain applied, as the layouts should draw it.
@@ -49,7 +49,7 @@ func TestCycleShadesEachAppearance(t *testing.T) {
 			t.Fatal(err)
 		}
 		c.Loop = loop
-		c.Shade = shader(t, 3)
+		c.Variety = shader(t, 3)
 		const frames = 8 // 4 appearances of 2 frames each
 		var buf bytes.Buffer
 		if err := c.WriteFrames(&buf, frames); err != nil {
@@ -61,7 +61,7 @@ func TestCycleShadesEachAppearance(t *testing.T) {
 		}
 		for f := range frames {
 			got := frameAt(buf.Bytes(), f, 4, 2).RGBAAt(3, 1)
-			if want := shaded(gray, c.Shade.Gain(f/2, period)); got != want {
+			if want := shaded(gray, c.Variety.Gain(f/2, period)); got != want {
 				t.Fatalf("loop %v frame %d = %v, want %v", loop, f, got, want)
 			}
 		}
@@ -75,13 +75,13 @@ func TestCycleShadeWithSeveralImages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Shade = shader(t, 9)
+	c.Variety = shader(t, 9)
 	var buf bytes.Buffer
 	if err := c.WriteFrames(&buf, 6); err != nil {
 		t.Fatal(err)
 	}
 	for f, idx := range Sequence(2, 6, 1, 9) {
-		if got, want := frameAt(buf.Bytes(), f, 2, 2).RGBAAt(0, 0), shaded(cols[idx], c.Shade.Gain(f, 0)); got != want {
+		if got, want := frameAt(buf.Bytes(), f, 2, 2).RGBAAt(0, 0), shaded(cols[idx], c.Variety.Gain(f, 0)); got != want {
 			t.Errorf("frame %d = %v, want image %d shaded %v", f, got, idx, want)
 		}
 	}
@@ -94,7 +94,7 @@ func TestSameMosaicShadesEachTile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Shade = shader(t, 4)
+	m.Variety = shader(t, 4)
 	m.Loop = true
 	const frames, tiles = 6, 4 // 2 steps
 	var buf bytes.Buffer
@@ -106,7 +106,7 @@ func TestSameMosaicShadesEachTile(t *testing.T) {
 		seen := map[color.RGBA]bool{}
 		for tile := range tiles {
 			got := img.RGBAAt((tile%2)*2+1, (tile/2)*2+1)
-			if want := shaded(gray, m.Shade.Gain(f/3*tiles+tile, 2*tiles)); got != want {
+			if want := shaded(gray, m.Variety.Gain(f/3*tiles+tile, 2*tiles)); got != want {
 				t.Fatalf("frame %d tile %d = %v, want %v", f, tile, got, want)
 			}
 			seen[got] = true
@@ -153,7 +153,7 @@ func TestMixedMosaicShadesEachTile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Shade = shader(t, 5)
+	m.Variety = shader(t, 5)
 	var buf bytes.Buffer
 	if err := m.WriteFrames(&buf, 6); err != nil {
 		t.Fatal(err)
@@ -163,7 +163,7 @@ func TestMixedMosaicShadesEachTile(t *testing.T) {
 		img := frameAt(buf.Bytes(), f, 4, 4)
 		for tile, idx := range steps[f/2] {
 			got := img.RGBAAt((tile%2)*2, (tile/2)*2)
-			if want := shaded(cols[idx], m.Shade.Gain(f/2*4+tile, 0)); got != want {
+			if want := shaded(cols[idx], m.Variety.Gain(f/2*4+tile, 0)); got != want {
 				t.Errorf("frame %d tile %d = %v, want image %d shaded %v", f, tile, got, idx, want)
 			}
 		}
@@ -197,7 +197,7 @@ func TestDrawBilinearShade(t *testing.T) {
 func TestTrainShadesEachCar(t *testing.T) {
 	o := DefaultTrainOptions()
 	o.Copies = 6
-	o.Shade = shader(t, 11)
+	o.Variety = shader(t, 11)
 	tr, err := NewTrain([]image.Image{solid(32, 32, color.RGBA{R: 128, G: 128, B: 128, A: 255})}, 96, 96, o)
 	if err != nil {
 		t.Fatal(err)
@@ -205,10 +205,10 @@ func TestTrainShadesEachCar(t *testing.T) {
 	car := map[int]float64{}
 	for f := range 40 {
 		for _, c := range tr.copies(float64(f) / 30) {
-			if c.gain != tr.opts.Shade.Gain(c.car, 0) {
-				t.Fatalf("frame %d car %d: gain %v, want Gain(%d)", f, c.car, c.gain, c.car)
+			if c.look.Gain != tr.opts.Variety.Gain(c.car, 0) {
+				t.Fatalf("frame %d car %d: gain %v, want Gain(%d)", f, c.car, c.look.Gain, c.car)
 			}
-			car[c.car] = c.gain
+			car[c.car] = c.look.Gain
 		}
 	}
 	for n, c := range car {
@@ -235,7 +235,7 @@ func TestTrainShadeLoopIsSeamless(t *testing.T) {
 	imgs := []image.Image{ring(32), solid(40, 32, color.RGBA{G: 200, A: 255})}
 	o := DefaultTrainOptions()
 	o.BPM, o.Copies = 138, 6
-	o.Shade = shader(t, 2)
+	o.Variety = shader(t, 2)
 	o.LoopFrames = TrainLoopFrames(o, len(imgs), 90)
 	tr, err := NewTrain(imgs, 96, 96, o)
 	if err != nil {

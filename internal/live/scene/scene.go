@@ -43,8 +43,8 @@ func (o Oscillators) Turns(phase float64) motion.Turns {
 }
 
 // Blend is the motion weight of the way from a to b: every dial, strengths
-// and periods alike, in proportion. Shade is per appearance and isn't
-// blended; it comes from a.
+// and periods alike, in proportion. Shade, flip and reframe are per
+// appearance and aren't blended; they come from a.
 func Blend(a, b motion.Motion, weight float64) motion.Motion {
 	mix := func(x, y float64) float64 { return x + (y-x)*weight }
 	m := a
@@ -56,13 +56,15 @@ func Blend(a, b motion.Motion, weight float64) motion.Motion {
 	return m
 }
 
-// Scale is m with every strength (breath, shake, pulse and shade) times k:
-// intensity. The periods stay as they are.
+// Scale is m with every strength (breath, shake, pulse, shade and reframe)
+// times k: intensity. The periods, and the chance of a flip, stay as they
+// are. A Player scales each appearance itself (motion.Appearance.Scale).
 func Scale(m motion.Motion, k float64) motion.Motion {
 	m.Breath *= k
 	m.Shake *= k
 	m.Pulse *= k
 	m.Shade *= k
+	m.Reframe *= k
 	return m
 }
 
@@ -74,8 +76,9 @@ func FreeMotion(m motion.Motion) motion.Motion {
 }
 
 // Layer is one image drawn in a frame: which of the scene's images (each
-// fitted to the output first), where, how opaque, and its shade (a gain on
-// its brightness, 1 for none).
+// fitted to the output first), where (a reframe draws it larger, and a flip
+// mirrored), how opaque, and its shade (a gain on its brightness, 1 for
+// none).
 type Layer struct {
 	Image int
 	Quad  Quad
@@ -84,9 +87,20 @@ type Layer struct {
 }
 
 // Quad is where an image's corners go, in output pixels: its top-left
-// corner and size. The image itself is fitted to the output size first.
+// corner and size, and whether it is mirrored left to right (FlipX) or
+// upside down (FlipY) within that rectangle. The image itself is fitted to
+// the output size first.
 type Quad struct {
 	Left, Top, Width, Height float64
+	FlipX, FlipY             bool
+}
+
+// Show is q for appearance a of the image: a's view of it, flipped, fills
+// q, and the rest of the image lies outside q. Images fill the output, and q
+// always covers it, so nothing outside q is seen.
+func (q Quad) Show(a motion.Appearance) Quad {
+	l, t, w, h := a.Place(q.Left, q.Top, q.Width, q.Height)
+	return Quad{Left: l, Top: t, Width: w, Height: h, FlipX: q.FlipX != a.FlipX, FlipY: q.FlipY != a.FlipY}
 }
 
 // Frame is everything drawn for one moment of one scene, bottom layer
@@ -105,7 +119,7 @@ type Frame struct {
 type Player struct {
 	scene    set.Scene
 	osc      Oscillators
-	shader   motion.Shader
+	variety  motion.Variety
 	order    *order
 	start    float64
 	lastBeat float64
@@ -117,9 +131,9 @@ type Player struct {
 // NewPlayer plays sc.
 func NewPlayer(sc set.Scene) *Player {
 	return &Player{
-		scene:  sc,
-		shader: sc.Motion.Shader(sc.Seed),
-		order:  newOrder(len(sc.Images), sc.Seed),
+		scene:   sc,
+		variety: sc.Motion.Variety(sc.Seed),
+		order:   newOrder(len(sc.Images), sc.Seed),
 
 		intensity: 1,
 	}
@@ -129,13 +143,11 @@ func NewPlayer(sc set.Scene) *Player {
 // as designed, 0 is still.
 func (p *Player) SetIntensity(k float64) { p.intensity = max(0, k) }
 
-// gain is appearance i's shade, scaled by the intensity.
-func (p *Player) gain(i int) float64 {
-	g := p.shader.Gain(i, 0)
-	if p.intensity == 1 {
-		return g
-	}
-	return 1 + (g-1)*p.intensity
+// layer is appearance i of image at q, at full opacity, scaled by the
+// intensity.
+func (p *Player) layer(image, i int, q Quad) Layer {
+	a := p.variety.At(i, 0).Scale(p.intensity)
+	return Layer{Image: image, Quad: q.Show(a), Alpha: 1, Gain: a.Gain}
 }
 
 // Frame advances the scene to the clock's state and says what to draw on a
@@ -163,17 +175,17 @@ func (p *Player) Frame(s clock.State, w, h int) Frame {
 		n := len(p.scene.Images)
 		for i := range n {
 			pose := m.PoseFromTurns(p.osc.Turns(layout.LayerPhase(i, n, p.scene.Spread)), w, h)
-			f.Layers = append(f.Layers, Layer{Image: i, Quad: Place(pose, w, h), Alpha: 1, Gain: p.gain(i)})
+			f.Layers = append(f.Layers, p.layer(i, i, Place(pose, w, h)))
 		}
 	default: // single
 		q := Place(m.PoseFromTurns(turns, w, h), w, h)
 		beat := s.Beat - p.start
 		k := int(math.Floor(beat / p.scene.HoldBeats))
-		cur := Layer{Image: p.order.at(k), Quad: q, Alpha: 1, Gain: p.gain(k)}
+		cur := p.layer(p.order.at(k), k, q)
 		// A switch cuts in locked time and dissolves over a beat in free
 		// time, in proportion as the clock goes free.
 		if into := beat - float64(k)*p.scene.HoldBeats; k > 0 && into < s.FreeWeight {
-			f.Layers = append(f.Layers, Layer{Image: p.order.at(k - 1), Quad: q, Alpha: 1, Gain: p.gain(k - 1)})
+			f.Layers = append(f.Layers, p.layer(p.order.at(k-1), k-1, q))
 			cur.Alpha = into / s.FreeWeight
 		}
 		f.Layers = append(f.Layers, cur)

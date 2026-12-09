@@ -19,7 +19,7 @@ Every clip combines three separate choices:
 
 - a **layout**: how the images are arranged (`single`, `grid` or `train`, above, or `layers`: several images stacked, each moving on its own);
 - a **grade**: how the picture looks (contrast, color, softness, vignette, grain);
-- a **motion**: how it moves with the beat (breath, shake, pulse, shade).
+- a **motion**: how it moves with the beat (breath, shake, pulse) and how each image shown differs (shade, flip, reframe).
 
 The output is always a 1080×1080 MP4.
 

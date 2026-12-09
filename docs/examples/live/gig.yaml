@@ -12,7 +12,7 @@
 #   nltl-face-pink.png  notebook/  cutouts/  cutouts-secondary/  low-ink/
 #
 # It runs as a set would: quiet open, build, peak, breakdown, second peak,
-# and out. About 336 bars, roughly 10 minutes at 135 BPM, then it loops.
+# and out. About 384 bars, roughly 11 minutes at 135 BPM, then it loops.
 
 config: nltl.yaml          # custom grades and motions: the same file nltl-animate reads
 bpm_range: [125, 145]      # tracked tempos are folded into this range
@@ -118,6 +118,18 @@ scenes:
     crossfade_beats: 16
     bars: 16
 
+  # Every layer mirrored, upside down or both, half out of step: the same
+  # cut-outs as faces-restless, but a different stack.
+  - name: mirrored-faces
+    layout: layers
+    images: [cutouts/*.png]
+    spread: 0.5
+    grade: muted
+    motion: mirror-hall
+    text_color: art.secondary
+    seed: 13
+    bars: 16
+
   # ── Breakdown ──────────────────────────────────────────────────────────
 
   - name: low-ink-dream
@@ -179,6 +191,30 @@ scenes:
     text_color: brand.primary
     seed: 21
     crossfade_beats: 0
+    bars: 16
+
+  # Details of the pages through a loupe, a new one every beat, cut in.
+  - name: notebook-loupe
+    layout: single
+    images: [notebook/*.png]
+    hold_beats: 1
+    grade: xerox
+    motion: loupe
+    text: false
+    seed: 17
+    crossfade_beats: 0
+    bars: 8
+
+  # The pages once more, half of them flipped and each a part seen closer
+  # up, every two bars.
+  - name: notebook-scattered
+    layout: single
+    images: [notebook/*.png]
+    hold_beats: 8
+    grade: mono
+    motion: scattered
+    text_color: art.canvas
+    seed: 19
     bars: 16
 
   # Bleached layers in a handheld tremor.

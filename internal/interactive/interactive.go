@@ -290,7 +290,7 @@ func afterPreviewOptions(reseed bool) []huh.Option[Next] {
 		huh.NewOption("Change grade or motion", NextLook),
 	}
 	if reseed {
-		opts = append(opts, huh.NewOption("Same settings, new seed (new image order and shades)", NextReseed))
+		opts = append(opts, huh.NewOption("Same settings, new seed (new image order and appearances)", NextReseed))
 	}
 	return append(opts,
 		huh.NewOption("Change something else", NextEverything),

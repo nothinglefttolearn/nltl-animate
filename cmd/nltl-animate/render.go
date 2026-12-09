@@ -77,13 +77,15 @@ type renderOptions struct {
 	// outdir.EnvVar); renderClip fills it in.
 	outputDirFrom string
 
-	// switching between several images, or shades (single and grid)
+	// switching between several images, or appearances (single and grid)
 	Hold      int     // frames per image; 0 = default (see holdFrames)
 	HoldBeats float64 // beats per image; 0 = default
-	Seed      uint64  // image order and shades; 0 = pick one at render time
+	Seed      uint64  // image order and appearances; 0 = pick one at render time
 
-	// Shaded is whether the motion has a shade; renderClip fills it in.
-	Shaded bool
+	// Varied names what the motion varies per appearance of an image
+	// ("shade", "shade and flip", ...), "" for nothing; renderClip fills it
+	// in from the motion (see variedParts).
+	Varied string
 
 	// grid
 	GridN int
@@ -93,7 +95,7 @@ type renderOptions struct {
 	Train layout.TrainOptions
 
 	// layers (Layers.BPM and Layers.BG are filled from BPM and BG; the
-	// motion and shade at render time)
+	// motion and its variety at render time)
 	Layers layout.LayersOptions
 
 	// BG is the background color of train and layers.
@@ -252,17 +254,39 @@ func (o *renderOptions) switches() bool {
 }
 
 // steps reports whether the clip moves through new appearances every hold:
-// switching images, or a shade giving even a single image a new shade on
-// every switch. (Train has its own pace; layers stay put.)
+// switching images, or a shade, flip or reframe giving even a single image a
+// new appearance on every switch. (Train has its own pace; layers stay put.)
 func (o *renderOptions) steps() bool {
-	return o.switches() || o.Shaded && o.holds()
+	return o.switches() || o.Varied != "" && o.holds()
 }
 
 // seeded reports whether the clip uses the random seed: for the image order
 // (single, grid and train shuffle several images; layers keep the order
-// given) or the shades.
+// given) or the appearances.
 func (o *renderOptions) seeded() bool {
-	return len(o.ImagePaths) > 1 && o.Layout != layoutLayers || o.Shaded
+	return len(o.ImagePaths) > 1 && o.Layout != layoutLayers || o.Varied != ""
+}
+
+// variedParts names what m varies per appearance, for the summary: "shade",
+// "flip and reframe", "shade, flip and reframe", or "" for nothing.
+func variedParts(m motion.Motion) string {
+	var parts []string
+	for _, p := range []struct {
+		on   bool
+		name string
+	}{{m.Shade > 0, "shade"}, {m.Flip > 0, "flip"}, {m.Reframe > 0, "reframe"}} {
+		if p.on {
+			parts = append(parts, p.name)
+		}
+	}
+	switch len(parts) {
+	case 0:
+		return ""
+	case 1:
+		return parts[0]
+	default:
+		return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
+	}
 }
 
 // holdFrames is how many frames each image shows: --hold-beats, then
@@ -389,8 +413,8 @@ func (o *renderOptions) confirmOverwrite(path string) error {
 // loopFrames is the length of a silent clip, chosen so it loops seamlessly:
 // one pass through the image sequence (each image once, or for train one
 // image cycle of the cars), or oneImageLoopSeconds with a single image
-// (rounded up to whole switches when it is shaded). The shades repeat with
-// the loop. The motion's breath and shake are not matched up at the loop
+// (rounded up to whole switches when it is varied). The appearances repeat
+// with the loop. The motion's breath and shake are not matched up at the loop
 // point; they are jumpy anyway.
 func (o *renderOptions) loopFrames() int {
 	oneImage := oneImageLoopSeconds * video.FPS
@@ -417,8 +441,8 @@ func (o *renderOptions) videoInput(m motion.Motion, g grade.Grade) (ffmpeg.Optio
 	case o.Layout == layoutGrid && !o.steps():
 		return ffmpeg.Options{ImagePath: o.ImagePaths[0], Filter: layout.GridFilter(m, g, w, h, o.GridN, o.BPM)}, nil
 
-	// Mixed tiles, or shaded tiles that each need their own shade.
-	case o.Layout == layoutGrid && (o.Tiles == tilesMixed && o.switches() || o.Shaded):
+	// Mixed tiles, or varied tiles that each need their own appearance.
+	case o.Layout == layoutGrid && (o.Tiles == tilesMixed && o.switches() || o.Varied != ""):
 		tw, th := layout.GridTileSize(w, h, o.GridN)
 		imgs, err := loadCovered(o.ImagePaths, tw, th)
 		if err != nil {
@@ -432,7 +456,7 @@ func (o *renderOptions) videoInput(m motion.Motion, g grade.Grade) (ffmpeg.Optio
 		if err != nil {
 			return ffmpeg.Options{}, err
 		}
-		src.Loop, src.Shade = o.NoAudio, m.Shader(o.Seed)
+		src.Loop, src.Variety = o.NoAudio, m.Variety(o.Seed)
 		return ffmpeg.Options{Frames: src, Filter: layout.MosaicFilter(m, g, w, h, o.GridN, o.BPM)}, nil
 
 	case o.Layout == layoutGrid: // same image in every tile, switching together
@@ -457,7 +481,7 @@ func (o *renderOptions) videoInput(m motion.Motion, g grade.Grade) (ffmpeg.Optio
 		if err != nil {
 			return ffmpeg.Options{}, err
 		}
-		src.Loop, src.Shade = o.NoAudio, m.Shader(o.Seed)
+		src.Loop, src.Variety = o.NoAudio, m.Variety(o.Seed)
 		return ffmpeg.Options{Frames: src, Filter: layout.Filter(m, g, w, h, o.BPM)}, nil
 
 	case o.Layout == layoutTrain:
@@ -472,7 +496,7 @@ func (o *renderOptions) videoInput(m motion.Motion, g grade.Grade) (ffmpeg.Optio
 			imgs = append(imgs, frames.ToRGBA(img))
 		}
 		train := o.Train
-		train.Shade, train.Seed = m.Shader(o.Seed), o.Seed
+		train.Variety, train.Seed = m.Variety(o.Seed), o.Seed
 		if o.NoAudio {
 			train.LoopFrames = o.loopFrames()
 		}
@@ -488,7 +512,7 @@ func (o *renderOptions) videoInput(m motion.Motion, g grade.Grade) (ffmpeg.Optio
 			return ffmpeg.Options{}, err
 		}
 		layers := o.Layers
-		layers.Motion, layers.BPM, layers.Shade = m, o.BPM, m.Shader(o.Seed)
+		layers.Motion, layers.BPM, layers.Variety = m, o.BPM, m.Variety(o.Seed)
 		src, err := layout.NewLayers(imgs, layers)
 		if err != nil {
 			return ffmpeg.Options{}, err
@@ -521,14 +545,14 @@ func (o *renderOptions) layoutSummary() string {
 		switch {
 		case o.switches():
 			return fmt.Sprintf("single — %d images, new image %s (seed %d)", len(o.ImagePaths), o.holdSummary(), o.Seed)
-		case o.Shaded:
-			return fmt.Sprintf("single — new shade %s (seed %d)", o.holdSummary(), o.Seed)
+		case o.Varied != "":
+			return fmt.Sprintf("single — new %s %s (seed %d)", o.Varied, o.holdSummary(), o.Seed)
 		}
 	case layoutGrid:
 		grid := fmt.Sprintf("grid — %d×%d", o.GridN, o.GridN)
 		switch {
-		case !o.switches() && o.Shaded:
-			return fmt.Sprintf("%s, a new shade in every tile %s (seed %d)", grid, o.holdSummary(), o.Seed)
+		case !o.switches() && o.Varied != "":
+			return fmt.Sprintf("%s, a new %s in every tile %s (seed %d)", grid, o.Varied, o.holdSummary(), o.Seed)
 		case !o.switches():
 			return grid
 		case o.Tiles == tilesMixed:
@@ -546,8 +570,8 @@ func (o *renderOptions) layoutSummary() string {
 		case o.BPM > 0:
 			rate = fmt.Sprintf("one every %s beats", fmtFloat(o.Train.Beats))
 		}
-		if o.Shaded {
-			rate += ", a shade per car"
+		if o.Varied != "" {
+			rate += ", a " + o.Varied + " per car"
 		}
 		if o.seeded() {
 			rate += fmt.Sprintf(" (seed %d)", o.Seed)
@@ -565,8 +589,8 @@ func (o *renderOptions) layoutSummary() string {
 		default:
 			s += fmt.Sprintf(", each moving on its own (spread %s)", fmtFloat(o.Layers.Spread))
 		}
-		if o.Shaded {
-			s += fmt.Sprintf(", a shade per layer (seed %d)", o.Seed)
+		if o.Varied != "" {
+			s += fmt.Sprintf(", a %s per layer (seed %d)", o.Varied, o.Seed)
 		}
 		return s
 	}
@@ -589,7 +613,7 @@ func (o *renderOptions) holdSummary() string {
 
 // headlessCommand returns the flag-driven invocation equivalent to o. Layout
 // flags are included only when they differ from the defaults; the grade,
-// motion and seed (when the image order or shades use it) are always included
+// motion and seed (when the image order or appearances use it) are always included
 // so the clip can be reproduced.
 func (o *renderOptions) headlessCommand() string {
 	d := defaultRenderOptions()
@@ -697,7 +721,7 @@ func renderClip(o *renderOptions, cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	o.Shaded = m.Shade > 0
+	o.Varied = variedParts(m)
 	if o.seeded() && o.Seed == 0 {
 		o.Seed = rand.Uint64() | 1 //nolint:gosec // visual randomness; |1 keeps it non-zero
 	}

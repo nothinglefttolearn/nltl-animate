@@ -38,3 +38,5 @@ motions:
     pulse: 1           # how much brightness swells, % (0 to 100)
     pulse_beats: 8     # beats per pulse (> 0)
     shade: 0           # how much lighter or darker each image shown can be, % (0 to 50)
+    flip: 0            # chance each image shown is mirrored or upside down, % (0 to 100)
+    reframe: 0         # how much closer each image shown can be: a part of it fills the picture, % (0 to 200)
