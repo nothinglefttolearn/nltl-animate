@@ -150,6 +150,34 @@ func Open(b Backend, name string, log func(string)) (*Input, error) {
 	return in, nil
 }
 
+// Resume starts capturing d again after a restart. Unlike Open, a device
+// that isn't there is no error: the input starts lost, filling in silence,
+// and looks for it (by its UID) as for a device lost while playing.
+func Resume(b Backend, d Device, log func(string)) *Input {
+	in := resume(b, d, log, time.Now)
+	in.watching = true
+	go in.watch()
+	return in
+}
+
+func resume(b Backend, d Device, log func(string), now func() time.Time) *Input {
+	in := &Input{backend: b, log: log, now: now, stop: make(chan struct{}), done: make(chan struct{})}
+	in.started = in.now()
+	in.res = NewResampler(max(1, d.Rate), beat.SampleRate, 1)
+	devs, err := b.Devices()
+	if err == nil {
+		if i := slices.IndexFunc(devs, func(x Device) bool { return x.UID == d.UID }); i >= 0 {
+			if err := in.open(devs[i]); err == nil {
+				return in
+			}
+		}
+	}
+	in.dev = d
+	in.lost, in.lostFrom, in.nextTry = true, in.now(), in.now().Add(retryEvery)
+	in.log(fmt.Sprintf("the input %q isn't there: looking for it every %s", d.Name, retryEvery))
+	return in
+}
+
 // open is Open without the watchdog's goroutine, on the clock now: tests
 // call tick themselves.
 func open(b Backend, name string, log func(string), now func() time.Time) (*Input, error) {
@@ -308,6 +336,13 @@ func (in *Input) Lost() bool {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	return in.lost
+}
+
+// Device is the device being captured (or looked for).
+func (in *Input) Device() Device {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return in.dev
 }
 
 // Name is the device's name.

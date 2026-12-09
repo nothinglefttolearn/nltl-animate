@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -93,5 +95,35 @@ func TestChooseDisplay(t *testing.T) {
 func TestCaffeinateArgs(t *testing.T) {
 	if got := strings.Join(caffeinateArgs(42), " "); got != "-dis -w 42" {
 		t.Errorf("caffeinate %s", got)
+	}
+}
+
+func TestChildArgs(t *testing.T) {
+	args := []string{"play", "gig.yaml", "--input", "2i2"}
+	if got := strings.Join(childArgs(args, false), " "); got != "play gig.yaml --input 2i2 --child" {
+		t.Errorf("first run: %s", got)
+	}
+	if got := strings.Join(childArgs(args, true), " "); got != "play gig.yaml --input 2i2 --child --resume" {
+		t.Errorf("restart: %s", got)
+	}
+	if len(args) != 4 {
+		t.Error("changed the supervisor's own arguments")
+	}
+	live := playOptions{}
+	if !live.supervised() {
+		t.Error("live should be supervised")
+	}
+	live.child = true
+	if live.supervised() || (playOptions{audio: "mix.wav"}).supervised() {
+		t.Error("the child and rehearsals aren't supervised")
+	}
+}
+
+func TestExitCode(t *testing.T) {
+	if exitCode(errors.New("no such Set")) != 1 || exitCode(fmt.Errorf("x: %w", playingError{errors.New("GPU")})) != 3 {
+		t.Error("exit codes")
+	}
+	if (playingError{errors.New("GPU")}).Error() != "GPU" {
+		t.Error("message")
 	}
 }

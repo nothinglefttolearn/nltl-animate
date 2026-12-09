@@ -222,3 +222,82 @@ func TestBeatOneIsNotAPhrase(t *testing.T) {
 		t.Error("text due without a Set text")
 	}
 }
+
+func TestResume(t *testing.T) {
+	s := &set.Set{PhraseBars: 1, End: set.Loop, Scenes: scenes(2, 2, 2)}
+	d := New(s)
+	d.Resume(1, true, true, 0.7)
+	n := d.At(locked(0))
+	if n.Scene != 1 || n.Blackout != 1 || math.Abs(n.Intensity-0.7) > 1e-9 || len(n.Showing) != 1 {
+		t.Fatalf("resumed: %+v (blackout and intensity already there, no fade)", n)
+	}
+	if c := d.Controls(); !c.Hold || !c.Blackout || c.Intensity != 0.7 {
+		t.Errorf("controls %+v", c)
+	}
+	// Held: it stays; released, it carries on from there.
+	if n = d.At(locked(40)); n.Scene != 1 {
+		t.Errorf("held: %+v", n)
+	}
+	d.ToggleHold()
+	if n = d.At(locked(44)); n.Scene != 2 {
+		t.Errorf("released: %+v", n)
+	}
+	// A scene that's no longer in the Set (it was edited): the first.
+	d = New(s)
+	d.Resume(7, false, false, 2)
+	if n = d.At(locked(0)); n.Scene != 0 || n.Intensity != MaxIntensity {
+		t.Errorf("out of range: %+v", n)
+	}
+}
+
+func TestWaitsForScenesToLoad(t *testing.T) {
+	loaded := map[int]bool{0: true}
+	ready := func(sc int) bool { return loaded[sc] }
+
+	// By itself: it stays until the next scene is ready, then moves at the
+	// next chance (here, the next phrase: every bar).
+	d := New(&set.Set{PhraseBars: 1, End: set.Loop, Scenes: scenes(1, 1, 1)})
+	d.Ready(ready)
+	var at []float64
+	inst := 0
+	for beat := 0.0; beat < 30; beat += 0.5 {
+		if beat == 10 {
+			loaded[1] = true
+		}
+		if n := d.At(locked(beat)); n.Instance != inst {
+			inst = n.Instance
+			at = append(at, beat)
+		}
+		if d.Blocked() != -1 {
+			t.Fatal("only moves by hand are blocked")
+		}
+	}
+	// a from 0; b once loaded, at the bar after beat 10 (12); then waits for c.
+	if len(at) != 2 || at[1] != 12 {
+		t.Errorf("changes at %v, want 0 and 12", at)
+	}
+
+	// By hand: dropped, and said so once.
+	d.Next()
+	if n := d.At(locked(31)); n.Scene != 1 || d.Blocked() != 2 || d.Blocked() != -1 {
+		t.Errorf("next to an unloaded scene: %+v", n)
+	}
+	// Shuffle at the end of a pass: the order only changes once the move
+	// can be made.
+	clear(loaded)
+	loaded[0] = true
+	d = New(&set.Set{PhraseBars: 1, End: set.Shuffle, Scenes: scenes(1, 1)})
+	d.Ready(ready)
+	d.At(locked(0))
+	d.Previous() // to the last scene: not loaded
+	if n := d.At(locked(1)); n.Scene != 0 || d.Blocked() != 1 {
+		t.Errorf("previous to an unloaded scene: %+v", n)
+	}
+	loaded[1] = true
+	d.Next()
+	d.At(locked(2))
+	d.Next() // round to a new pass, shuffled
+	if n := d.At(locked(3)); n.Scene != 0 || n.Instance != 3 {
+		t.Errorf("after the shuffle: %+v", n)
+	}
+}

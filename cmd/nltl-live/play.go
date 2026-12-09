@@ -4,11 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 
 	"github.com/spf13/cobra"
 
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/set"
+	"github.com/nothinglefttolearn/nltl-animate/internal/live/supervise"
 )
 
 // playOptions is what `play` needs.
@@ -18,9 +20,16 @@ type playOptions struct {
 	display    int
 	setPath    string
 	fullscreen bool
+	// child is the player run by the supervisor (gig mode's restarter);
+	// resume carries on from the saved state.
+	child, resume bool
 
 	set *set.Set
 }
+
+// supervised reports whether this is the supervisor, running the player
+// as a child: live, unless this is the child.
+func (o playOptions) supervised() bool { return o.live() && !o.child }
 
 // live reports whether this is a gig (live input) rather than a rehearsal
 // (a recording).
@@ -55,12 +64,23 @@ window alike:
   1       the beat now is beat one         2   move the beat half a beat
   = / -   intensity up or down             Q   twice within 2 s: quit
 
+Live, it restarts itself after a crash, where it was: the same scene, hold,
+blackout and intensity (after 5 crashes in a minute it gives up). The log
+of every run is kept in ~/Library/Logs/nltl-live.
+
 The Mac and the display stay awake while it plays. Only on macOS.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true
 			o.setPath = args[0]
 			if err := o.resolve(); err != nil {
+				return err
+			}
+			if o.supervised() {
+				err := runSupervised(o)
+				if errors.Is(err, supervise.ErrStartup) {
+					cmd.SilenceErrors = true // the player said why
+				}
 				return err
 			}
 			return runPlay(o)
@@ -71,6 +91,10 @@ The Mac and the display stay awake while it plays. Only on macOS.`,
 	f.StringVar(&o.input, "input", "", `the audio input to listen to: its name or part of it (default: the system's default input)`)
 	f.IntVar(&o.display, "display", 0, "the display to fill, by its number in \"nltl-live devices\" (default: the last one live, a window in rehearsal)")
 	f.BoolVar(&o.fullscreen, "fullscreen", false, "rehearse fullscreen instead of in a window (always fullscreen live)")
+	f.BoolVar(&o.child, "child", false, "run the player itself, without restarting it after a crash")
+	f.BoolVar(&o.resume, "resume", false, "carry on from the saved state (the restarter uses this)")
+	_ = f.MarkHidden("child")
+	_ = f.MarkHidden("resume")
 	return cmd
 }
 
@@ -110,6 +134,16 @@ func chooseDisplay(n, display int, live bool) (int, error) {
 		return n - 1, nil
 	}
 	return -1, nil
+}
+
+// childArgs are the arguments for the supervisor's player: its own, as the
+// player, resuming after a crash.
+func childArgs(args []string, resume bool) []string {
+	out := append(slices.Clone(args), "--child")
+	if resume {
+		out = append(out, "--resume")
+	}
+	return out
 }
 
 // caffeinateArgs keeps the Mac and its displays awake while the process

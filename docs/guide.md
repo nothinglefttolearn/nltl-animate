@@ -11,6 +11,7 @@ The full description of what nltl-animate can do. For a quick start, see the [RE
 - [Silent loops](#silent-loops---no-audio)
 - [Interactive mode](#interactive-mode)
 - [Output files](#output-files)
+- [Live visuals (nltl-live)](#live-visuals-nltl-live): [Sets](#sets), [rehearsing](#rehearsing), [playing live](#playing-live), [keys and status](#keys-and-status), [when things go wrong](#when-things-go-wrong), [gig checklist](#gig-checklist)
 
 ## Commands
 
@@ -259,3 +260,78 @@ nltl_animate_grid3_mixed_loop_noaudio_20261117-215301.mp4   # grid --tiles mixed
 ```
 
 If the file already exists (two renders in the same second), you are asked before it is replaced. Without a terminal to ask on, the render stops instead, unless you pass `--overwrite`. Add `--verbose` (`-v`) to see ffmpeg's output while rendering.
+
+## Live visuals (nltl-live)
+
+`nltl-live` is nltl-animate's second program: the same layouts, grades and motions, drawn live and fullscreen on a projector, in time with the music coming from a DJ mixer. It runs on Apple Silicon Macs. [docs/live.md](live.md) has its design.
+
+```
+nltl-live check   set.yaml                          # everything in a Set: files, names, dials, images, font
+nltl-live still   set.yaml --scene NAME --beat N    # one moment of a scene, as a PNG
+nltl-live track   mix.wav                           # how the beat tracker follows a recording
+nltl-live devices                                   # audio inputs and displays
+nltl-live play    --audio mix.wav set.yaml          # rehearse: a window, following a recording
+nltl-live play    set.yaml [--input NAME] [--display N]   # live
+```
+
+### Sets
+
+A Set is a YAML file listing scenes, each a layout with its images, a grade and a motion (named as in nltl-animate, custom ones from the same `nltl.yaml`), shown for a number of bars. Scenes change on phrase boundaries (every 16 bars by default) with a crossfade, and a short text (the act's name, say) comes round every so often. [docs/examples/live/gig.yaml](examples/live/gig.yaml) is a commented example using every option. [The Set file](live.md#the-set-file) lists them all with their defaults.
+
+Until the beat is found, and whenever it's lost (a breakdown, an ambient intro), the scenes keep moving in *free time*: a loose tempo that drifts around `free_bpm`. Once the tracker is confident, they lock to the beat. Breath, pulse and image switching land on it, and scene changes on phrases.
+
+### Rehearsing
+
+```bash
+nltl-live check gig.yaml
+nltl-live play --audio mix.wav gig.yaml          # in a window; --fullscreen [--display N] to try the projector
+```
+
+`play --audio` plays the recording through the speakers and follows it, exactly as it would follow the mixer live. It stops at the end of the recording.
+
+### Playing live
+
+```bash
+nltl-live devices                                # which input and display are which
+nltl-live play gig.yaml --input 2i2              # the interface whose name contains "2i2"
+```
+
+`play` without `--audio` listens to an audio input: `--input`, matched by its name or part of it, else the system's default input. It fills a display: `--display`, numbered as `devices` lists them, else the last one, which is the projector when one is attached. The cursor is hidden, and the Mac and the display stay awake for as long as it plays.
+
+The first scene shows as soon as its images are ready, and the rest load while it plays. A scene still loading is waited for: by itself the show moves on at the next phrase once it's ready, and a key press to it is ignored with a note in the log. The first time, macOS asks whether the terminal may use the microphone (an audio interface counts). Allow it.
+
+### Keys and status
+
+Keys work in the terminal and in the projector's window alike:
+
+| Key | Action |
+|---|---|
+| → / ← | next or previous scene now |
+| H | hold this scene (again to let it go on) |
+| B | blackout, and back |
+| N | show the text now |
+| = / - | intensity up or down |
+| ] / [ | double or halve the tempo, when the tracker is off by an octave |
+| T | tap along: 4 taps or more set the tempo |
+| 1 | the beat now is beat one |
+| 2 | move the beat half a beat (it's on the off-beat) |
+| Q | twice within 2 s: quit |
+
+The terminal shows the scene, what's next and when, the clock (LOCKED with the tempo, COASTING in amber, FREE), the bar and phrase, the input's level, and the live controls. Below it is a log of everything that happened.
+
+### When things go wrong
+
+- **No beat** (a breakdown): the clock coasts for a while, then goes free, and the scenes keep moving. It locks again when the beat comes back.
+- **The input is lost** (unplugged): the status turns red and the picture keeps moving. The input is looked for every 2 s, and it carries on when it's back.
+- **A crash**: the player starts again by itself where it was (same scene, hold, blackout and intensity), usually within a couple of seconds. Meanwhile the projector shows the display's desktop, which is why the checklist makes it black. If it crashes 5 times in a minute, it stops trying and says so.
+- **Logs**: every run is logged to `~/Library/Logs/nltl-live/nltl-live-<date>.log`: the log you see in the terminal, crashes with the show's state at the time, and once a minute how smoothly frames came and how much memory is in use. Send it along with a crash report.
+
+### Gig checklist
+
+1. The projector's display: black wallpaper, mirroring off, the menu bar and Dock not on it. Save the display arrangement.
+2. Do Not Disturb on.
+3. `nltl-live devices`: the interface and the projector are where you expect.
+4. `nltl-live check set.yaml`.
+5. Start `play` well before the set, with the mixer sending something.
+6. During soundcheck, watch the clock lock and the level. Set the interface's gain so the level sits in the middle.
+

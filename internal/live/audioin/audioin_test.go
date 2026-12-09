@@ -51,8 +51,10 @@ func (f *fake) Open(d Device, deliver func([]float32, int)) (Stream, error) {
 	return stream{f, d.UID}, nil
 }
 
-// play sends seconds of a steady signal at 44.1 kHz stereo from the device.
-func (f *fake) play(uid string, seconds float64) bool {
+// play sends a tick's worth (0.1 s) of a steady signal at 44.1 kHz stereo
+// from the device.
+func (f *fake) play(uid string) bool {
+	const seconds = 0.1
 	f.mu.Lock()
 	deliver := f.open[uid]
 	f.mu.Unlock()
@@ -134,7 +136,7 @@ func TestInputLosesAndFindsTheDevice(t *testing.T) {
 	// (Audio is delivered once captured: a block arrives at its end.)
 	for range 20 {
 		clk.step()
-		f.play(scarlett.UID, 0.1)
+		f.play(scarlett.UID)
 		in.tick()
 	}
 	got := in.Take()
@@ -171,7 +173,7 @@ func TestInputLosesAndFindsTheDevice(t *testing.T) {
 	f.mu.Unlock()
 	for range 25 {
 		clk.step()
-		f.play(scarlett.UID, 0.1) // once it's open again
+		f.play(scarlett.UID) // once it's open again
 		in.tick()
 	}
 	if in.Lost() || f.opened != 2 {
@@ -189,7 +191,7 @@ func TestInputLosesAndFindsTheDevice(t *testing.T) {
 	if err := in.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if f.play(scarlett.UID, 0.1) {
+	if f.play(scarlett.UID) {
 		t.Error("still open after Close")
 	}
 }
@@ -231,6 +233,57 @@ func TestWatchRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(250 * time.Millisecond)
+	if err := in.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestResume(t *testing.T) {
+	// There: captured at once.
+	f := &fake{devices: []Device{builtIn, scarlett}}
+	clk := &clock{t: time.Unix(0, 0)}
+	in := resume(f, scarlett, func(string) {}, clk.now)
+	if in.Lost() || f.opened != 1 || in.Device().UID != scarlett.UID {
+		t.Fatalf("lost %v, opened %d", in.Lost(), f.opened)
+	}
+	_ = in.Close()
+
+	// Not there (still unplugged after the crash): no error, but lost,
+	// with silence, until it turns up.
+	f = &fake{devices: []Device{builtIn}}
+	var logged []string
+	in = resume(f, scarlett, func(s string) { logged = append(logged, s) }, clk.now)
+	for range 10 {
+		clk.step()
+		in.tick()
+	}
+	if !in.Lost() || in.Name() != "Scarlett 2i2 USB" || in.Seconds() < 0.99 {
+		t.Fatalf("lost %v, %q, %g s", in.Lost(), in.Name(), in.Seconds())
+	}
+	f.mu.Lock()
+	f.devices = []Device{builtIn, scarlett}
+	f.mu.Unlock()
+	for range 25 {
+		clk.step()
+		f.play(scarlett.UID)
+		in.tick()
+	}
+	if in.Lost() {
+		t.Fatal("not found")
+	}
+	if len(logged) != 2 || !strings.Contains(logged[0], `the input "Scarlett 2i2 USB" isn't there`) || !strings.Contains(logged[1], "found the input") {
+		t.Errorf("log %q", logged)
+	}
+	_ = in.Close()
+
+	// CoreAudio failing to list the devices: the same.
+	f = &fake{failing: true}
+	if in := resume(f, scarlett, func(string) {}, clk.now); !in.Lost() {
+		t.Error("not lost")
+	}
+	// Open, with its goroutine.
+	f = &fake{devices: []Device{scarlett}}
+	in = Resume(f, scarlett, func(string) {})
 	if err := in.Close(); err != nil {
 		t.Fatal(err)
 	}
