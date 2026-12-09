@@ -124,3 +124,43 @@ func TestIntegrationRenderEveryLayout(t *testing.T) {
 		})
 	}
 }
+
+// A Set of every layout renders with the real ffmpeg, following a
+// recording's beat or at a fixed tempo.
+func TestIntegrationRenderASet(t *testing.T) {
+	setPath := testSet(t, "")
+	dir := filepath.Dir(setPath)
+	audio := filepath.Join(dir, "kicks.wav")
+	kick := "0.9*sin(2*PI*(50*mod(t\\,0.46875)+40*(1-exp(-mod(t\\,0.46875)*30))))*exp(-mod(t\\,0.46875)*12)"
+	if out, err := exec.Command("ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "aevalsrc="+kick+":s=44100:d=3",
+		audio).CombinedOutput(); err != nil {
+		t.Fatalf("making test audio: %v\n%s", err, out)
+	}
+	for _, c := range []struct {
+		name, out string
+		args      []string
+		frames    int
+		audio     bool
+	}{
+		{"following the audio", "set_gig_audio", []string{audio, setPath}, 90, true},
+		{"one pass at a fixed tempo", "set_gig_noaudio", []string{"--no-audio", "--bpm", "240", setPath}, 16 * 30, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			useTestTime(t)
+			cmd := newRootCmd()
+			cmd.SetArgs(append([]string{"set", "--size", "320x180", "-o", dir}, c.args...))
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("render: %v", err)
+			}
+			info := probe(t, filepath.Join(dir, "nltl_animate_"+c.out+"_"+stamp+".mp4"))
+			for _, want := range []string{"width=320", "height=180", "nb_read_frames=" + strconv.Itoa(c.frames)} {
+				if !strings.Contains(info, want) {
+					t.Errorf("missing %q in\n%s", want, info)
+				}
+			}
+			if strings.Contains(info, "codec_type=audio") != c.audio {
+				t.Errorf("audio stream: want %v in\n%s", c.audio, info)
+			}
+		})
+	}
+}

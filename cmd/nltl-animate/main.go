@@ -113,7 +113,7 @@ form asks for everything.`,
 	addSwitchFlags(root, &opts)
 
 	root.AddCommand(
-		gridCmd(), trainCmd(), layersCmd(),
+		gridCmd(), trainCmd(), layersCmd(), setCmd(),
 		gradesCmd(), motionsCmd(),
 	)
 	return root

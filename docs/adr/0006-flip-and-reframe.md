@@ -13,6 +13,6 @@ Flip and reframe make each appearance of an image different, so a handful of ima
 
 - A single image or grid with a flip or reframe becomes a frame stream, like a shaded one (`renderOptions.Varied`).
 - A reframe resamples images that were fitted to the frame (or tile) first, so the closest views are softer. The range stops at 200 (3x) for that reason.
-- In nltl-live a reframe is just a larger quad: the motion's quad always covers the output, so the rest of the image is off-screen. A flip is a negative scale, in `compose.drawQuad` and `screen.Game.placed` alike. The train cuts each car's view at its own edges instead (`drawAppearance` clips to the car's rectangle).
+- In nltl-live a reframe is just a larger quad: the motion's quad always covers the output, so the rest of the image is off-screen. A flip is a mirrored quad, in `compose.drawQuad` and `screen.Game.placed` alike. The train cuts each car's view at its own edges instead (`drawAppearance` clips to the car's rectangle).
 - The intensity scales the reframe (and the shade) of every appearance; a flip stays until the intensity reaches 0.
 - Like the shades, flips and reframes follow `--seed` and repeat at a `--no-audio` loop point.

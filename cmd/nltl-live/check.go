@@ -108,7 +108,7 @@ func notLive(s *set.Set) error {
 	var errs []string
 	for _, sc := range s.Scenes {
 		if !set.Live(sc.Layout) {
-			errs = append(errs, fmt.Sprintf("scene %q: nltl-live can't play %s yet (\"nltl-live still\" shows it)", sc.Name, sc.Layout))
+			errs = append(errs, fmt.Sprintf("scene %q: nltl-live can't play %s yet (\"nltl-live still\" shows it, \"nltl-animate set\" renders it)", sc.Name, sc.Layout))
 		}
 	}
 	if len(errs) == 0 {

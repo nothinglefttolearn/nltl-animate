@@ -146,31 +146,81 @@ func Apply(src *image.RGBA, p Params, rng *rand.Rand) *image.RGBA {
 
 // Blur is the look's blur alone, the renderer's first pass (anything drawn
 // after it, like the text, stays sharp). The blur is linear, so blurring
-// RGB is blurring YUV. src is taken as opaque.
+// RGB is blurring YUV. src is taken as opaque. It is the blur in Apply,
+// done with less memory: one pass across into a buffer, then one down
+// straight into the result.
 func Blur(src *image.RGBA, p Params) *image.RGBA {
 	b := src.Bounds()
 	w, h := b.Dx(), b.Dy()
-	px := make([][3]float64, w*h)
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	if p.BlurNu == 0 {
+		for y := range h {
+			row := src.Pix[src.PixOffset(b.Min.X, b.Min.Y+y):][:4*w]
+			out := dst.Pix[y*dst.Stride:][:4*w]
+			copy(out, row)
+			for i := 3; i < len(out); i += 4 {
+				out[i] = 255
+			}
+		}
+		return dst
+	}
+	r := p.BlurRadius
+	weights := make([]float64, 2*r+1)
+	for k := -r; k <= r; k++ {
+		weights[k+r] = p.BlurWeight(k)
+	}
+	across := make([]float64, 3*w*h)
 	for y := range h {
+		row := src.Pix[src.PixOffset(b.Min.X, b.Min.Y+y):][:4*w]
 		for x := range w {
-			c := src.RGBAAt(b.Min.X+x, b.Min.Y+y)
-			px[y*w+x] = [3]float64{float64(c.R), float64(c.G), float64(c.B)}
+			var acc [3]float64
+			for k := -r; k <= r; k++ {
+				// Past the edge, the edge pixel repeats.
+				o := 4 * min(max(x+k, 0), w-1)
+				wt := weights[k+r]
+				acc[0] += wt * float64(row[o])
+				acc[1] += wt * float64(row[o+1])
+				acc[2] += wt * float64(row[o+2])
+			}
+			copy(across[3*(y*w+x):], acc[:])
 		}
 	}
-	px = blur(px, w, h, p)
-	dst := image.NewRGBA(image.Rect(0, 0, w, h))
 	to8 := func(v float64) uint8 { return uint8(math.Round(clip(v))) }
-	for i, v := range px {
-		dst.SetRGBA(i%w, i/w, color.RGBA{to8(v[0]), to8(v[1]), to8(v[2]), 255})
+	for y := range h {
+		out := dst.Pix[y*dst.Stride:][:4*w]
+		for x := range w {
+			var acc [3]float64
+			for k := -r; k <= r; k++ {
+				s := across[3*(min(max(y+k, 0), h-1)*w+x):][:3]
+				wt := weights[k+r]
+				acc[0] += wt * s[0]
+				acc[1] += wt * s[1]
+				acc[2] += wt * s[2]
+			}
+			out[4*x], out[4*x+1], out[4*x+2], out[4*x+3] = to8(acc[0]), to8(acc[1]), to8(acc[2]), 255
+		}
 	}
 	return dst
 }
 
 // Grade is the rest of the look after the blur: the renderer's second
-// pass. Apply is Grade of Blur.
+// pass. Apply is Grade of Blur. It is Apply without the blur, pixel by
+// pixel, with the grain drawn in the same order.
 func Grade(src *image.RGBA, p Params, rng *rand.Rand) *image.RGBA {
-	p.BlurNu, p.BlurRadius = 0, 0
-	return Apply(src, p, rng)
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	fw, fh := float64(w), float64(h)
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		row := src.Pix[src.PixOffset(b.Min.X, b.Min.Y+y):][:4*w]
+		out := dst.Pix[y*dst.Stride:][:4*w]
+		for x := range w {
+			c := color.RGBA{R: row[4*x], G: row[4*x+1], B: row[4*x+2], A: row[4*x+3]}
+			v := toRGB(p.pixel(toYUV(c), float64(x), float64(y), fw, fh, rng))
+			out[4*x], out[4*x+1], out[4*x+2], out[4*x+3] = v.R, v.G, v.B, v.A
+		}
+	}
+	return dst
 }
 
 // ApplyYUV is Apply on a w x h frame of 8-bit-scale YUV, row by row: the
@@ -180,26 +230,32 @@ func ApplyYUV(yuv [][3]float64, w, h int, p Params, rng *rand.Rand) [][3]float64
 	out := make([][3]float64, len(yuv))
 	for y := range h {
 		for x := range w {
-			v := p.adjust(yuv[y*w+x])
-			if p.Vignette != 0 {
-				// ffmpeg adds a dither in [0, 1) and rounds down: on average,
-				// no change.
-				f := p.VignetteFactor(float64(x), float64(y), float64(w), float64(h))
-				v = [3]float64{
-					clip(f * v[0]),
-					clip(f*(v[1]-127) + 127),
-					clip(f*(v[2]-127) + 127),
-				}
-			}
-			if rng != nil && p.Grain >= 1 {
-				for i := range v {
-					v[i] = clip(v[i] + math.Floor(rng.Float64()*p.Grain) - math.Floor(p.Grain/2))
-				}
-			}
-			out[y*w+x] = v
+			out[y*w+x] = p.pixel(yuv[y*w+x], float64(x), float64(y), float64(w), float64(h), rng)
 		}
 	}
 	return out
+}
+
+// pixel is the look after the blur for one pixel of YUV at (x, y) in a
+// w x h frame, drawing its grain from rng: pixels must come row by row.
+func (p Params) pixel(v [3]float64, x, y, w, h float64, rng *rand.Rand) [3]float64 {
+	v = p.adjust(v)
+	if p.Vignette != 0 {
+		// ffmpeg adds a dither in [0, 1) and rounds down: on average, no
+		// change.
+		f := p.VignetteFactor(x, y, w, h)
+		v = [3]float64{
+			clip(f * v[0]),
+			clip(f*(v[1]-127) + 127),
+			clip(f*(v[2]-127) + 127),
+		}
+	}
+	if rng != nil && p.Grain >= 1 {
+		for i := range v {
+			v[i] = clip(v[i] + math.Floor(rng.Float64()*p.Grain) - math.Floor(p.Grain/2))
+		}
+	}
+	return v
 }
 
 // adjust is eq: brightness and contrast on luma, saturation on chroma.

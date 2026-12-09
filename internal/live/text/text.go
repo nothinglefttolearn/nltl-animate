@@ -20,6 +20,8 @@ import (
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/font/sfnt"
 	"golang.org/x/image/math/fixed"
+
+	values "github.com/nothinglefttolearn/nltl-values/go"
 )
 
 // MacFontDirs are where macOS keeps fonts. ~ is the user's home.
@@ -36,6 +38,16 @@ var generic = map[string]string{
 	"-apple-system":      "",
 	"blinkmacsystemfont": "",
 	"system-ui":          "",
+}
+
+// Sans is nltl-values' sans font, the first of its stack installed in
+// dirs, and its family's name.
+func Sans(dirs []string) (*sfnt.Font, string, error) {
+	stack, err := values.Font("sans")
+	if err != nil {
+		return nil, "", err
+	}
+	return FindFont(stack, dirs)
 }
 
 // FindFont is the regular face of the first family in stack (a CSS-style

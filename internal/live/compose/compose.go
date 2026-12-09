@@ -17,8 +17,8 @@ import (
 	"math/rand/v2"
 
 	"golang.org/x/image/draw"
-	"golang.org/x/image/math/f64"
 
+	"github.com/nothinglefttolearn/nltl-animate/internal/layout"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/assets"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/clock"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/director"
@@ -115,62 +115,30 @@ func renderScene(bg color.RGBA, sc Scene, a *assets.Assets, rng *rand.Rand) *ima
 	canvas := image.NewRGBA(image.Rect(0, 0, a.W, a.H))
 	draw.Draw(canvas, canvas.Bounds(), image.NewUniform(bg), image.Point{}, draw.Src)
 	for _, l := range sc.Frame.Layers {
-		placed := modulate(a.Mip(sc.Index, l.Image, l.Quad.Height), l.Gain, l.Alpha)
-		dst := canvas
-		if l.Clip != nil {
-			dst = clip(canvas, *l.Clip)
-		}
-		drawQuad(dst, placed, l.Quad)
+		drawQuad(canvas, a.Mip(sc.Index, l.Image, l.Quad.Height), l.Quad, l.Clip, l.Gain, l.Alpha)
 	}
 	img := look.Blur(canvas, sc.Frame.Look)
 	if sc.TextAlpha > 0 {
 		if t := a.Text[sc.TextColor]; t != nil {
-			drawQuad(img, modulate(t, 1, sc.TextAlpha), sc.Frame.Text)
+			drawQuad(img, t, sc.Frame.Text, nil, 1, sc.TextAlpha)
 		}
 	}
 	return look.Grade(img, sc.Frame.Look, rng)
 }
 
-// clip is the part of img inside r, its edges rounded to whole pixels
-// (so a grid's tiles meet with neither a gap nor an overlap), sharing img's
-// pixels.
-func clip(img *image.RGBA, r scene.Rect) *image.RGBA {
-	px := image.Rect(int(math.Round(r.Left)), int(math.Round(r.Top)),
-		int(math.Round(r.Left+r.Width)), int(math.Round(r.Top+r.Height)))
-	return img.SubImage(px).(*image.RGBA)
-}
-
 // drawQuad draws src scaled and moved to q, and mirrored as q says, over
-// dst (within dst's bounds).
-func drawQuad(dst, src *image.RGBA, q scene.Quad) {
-	sx := q.Width / float64(src.Bounds().Dx())
-	sy := q.Height / float64(src.Bounds().Dy())
-	tx, ty := q.Left, q.Top
-	if q.FlipX {
-		sx, tx = -sx, q.Left+q.Width
+// dst, with its brightness times gain and its opacity times alpha
+// (premultiplied, as the GPU's color scale does). Past its edges is
+// transparent, which smooths them; with a clip, it is cut off there
+// instead, its edge pixels filling the clip up to its edges (rounded to
+// whole pixels, so a grid's tiles meet with neither a gap nor an overlap).
+func drawQuad(dst, src *image.RGBA, q scene.Quad, clip *scene.Rect, gain, alpha float64) {
+	b := dst.Bounds()
+	if clip != nil {
+		b = image.Rect(int(math.Round(clip.Left)), int(math.Round(clip.Top)),
+			int(math.Round(clip.Left+clip.Width)), int(math.Round(clip.Top+clip.Height)))
 	}
-	if q.FlipY {
-		sy, ty = -sy, q.Top+q.Height
-	}
-	m := f64.Aff3{sx, 0, tx, 0, sy, ty}
-	draw.BiLinear.Transform(dst, m, src, src.Bounds(), draw.Over, nil)
-}
-
-// modulate is src with its brightness times gain and its opacity times
-// alpha (premultiplied, as the GPU's color scale does).
-func modulate(src *image.RGBA, gain, alpha float64) *image.RGBA {
-	if gain == 1 && alpha == 1 {
-		return src
-	}
-	out := image.NewRGBA(src.Bounds())
-	c, a := gain*alpha, alpha
-	for i := 0; i < len(src.Pix); i += 4 {
-		out.Pix[i] = clamp8(float64(src.Pix[i]) * c)
-		out.Pix[i+1] = clamp8(float64(src.Pix[i+1]) * c)
-		out.Pix[i+2] = clamp8(float64(src.Pix[i+2]) * c)
-		out.Pix[i+3] = clamp8(float64(src.Pix[i+3]) * a)
-	}
-	return out
+	layout.DrawPlaced(dst, b, src, q.Left, q.Top, q.Width, q.Height, q.FlipX, q.FlipY, gain, alpha, clip != nil)
 }
 
 // drawFaded draws src over dst at opacity alpha.

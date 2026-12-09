@@ -435,11 +435,23 @@ func drawBilinear(dst, src *image.RGBA, left, top, width, height, opacity float6
 	drawAppearance(dst, src, a, left, top, width, height, opacity)
 }
 
+// DrawPlaced composites src over dst within the pixels bounds (and dst's
+// bounds): the whole of src goes to the sub-pixel rectangle (left, top,
+// width, height), mirrored as flipX and flipY say, with its brightness times
+// gain and at an extra opacity (premultiplied RGBA). Bilinear: keep the
+// rectangle no smaller than half of src (see MipFor). Past src's edges is
+// transparent, which anti-aliases them, unless clampEdges repeats its edge
+// pixels: for an image cut off at bounds that should fill them.
+func DrawPlaced(dst *image.RGBA, bounds image.Rectangle, src *image.RGBA, left, top, width, height float64,
+	flipX, flipY bool, gain, opacity float64, clampEdges bool) {
+	a := motion.Appearance{Gain: gain, FlipX: flipX, FlipY: flipY}
+	drawPlaced(dst, bounds.Intersect(dst.Bounds()), src, a, left, top, width, height, opacity, clampEdges)
+}
+
 // drawAppearance is drawBilinear for one appearance of src: a's view of it,
 // flipped as a says and with a's shade, fills the rectangle; the rest of src
 // is cut off at the rectangle's edges.
 func drawAppearance(dst, src *image.RGBA, a motion.Appearance, left, top, width, height, opacity float64) {
-	sw, sh := src.Bounds().Dx(), src.Bounds().Dy()
 	db := dst.Bounds()
 	x0 := max(db.Min.X, int(math.Floor(left)))
 	x1 := min(db.Max.X, int(math.Ceil(left+width)))
@@ -450,15 +462,27 @@ func drawAppearance(dst, src *image.RGBA, a motion.Appearance, left, top, width,
 	}
 	// Where the whole of src goes: u and v below are texel coordinates.
 	left, top, width, height = a.Place(left, top, width, height)
+	// A closer view cut out of src has no transparent edge to blend into:
+	// its edge pixels are the image's own, so clamp to them instead.
+	drawPlaced(dst, image.Rect(x0, y0, x1, y1), src, a, left, top, width, height, opacity, a.View != motion.Whole)
+}
+
+// drawPlaced draws the whole of src to (left, top, width, height), within
+// the pixels b (inside dst), flipped and shaded as a says (a's view is
+// already placed).
+func drawPlaced(dst *image.RGBA, b image.Rectangle, src *image.RGBA, a motion.Appearance, left, top, width, height, opacity float64, clampEdges bool) {
+	x0, x1, y0, y1 := b.Min.X, b.Max.X, b.Min.Y, b.Max.Y
+	if x0 >= x1 || y0 >= y1 {
+		return
+	}
+	db := dst.Bounds()
+	sw, sh := src.Bounds().Dx(), src.Bounds().Dy()
 
 	sx := float64(sw) / width
 	sy := float64(sh) / height
 	op := float32(opacity)
 	opC := op * float32(a.Gain)
 
-	// A closer view cut out of src has no transparent edge to blend into:
-	// its edge pixels are the image's own, so clamp to them instead.
-	clampEdges := a.View != motion.Whole
 	texel := func(x, y int) (r, g, b, a float32) {
 		if clampEdges {
 			x, y = min(max(x, 0), sw-1), min(max(y, 0), sh-1)

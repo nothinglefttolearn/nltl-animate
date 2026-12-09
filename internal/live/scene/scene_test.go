@@ -424,7 +424,10 @@ func TestTrainMatchesNltlAnimate(t *testing.T) {
 		}
 		for i, c := range cars {
 			l := f.Layers[i]
-			got := *l.Clip
+			got := carRect(l)
+			if (l.Clip == nil) != (c.Look.View == motion.Whole) {
+				t.Fatalf("frame %d car %d: clip %v for view %+v: only a closer view is cut off", frame, i, l.Clip, c.Look.View)
+			}
 			if l.Image != c.Image || math.Abs(got.Left-c.Left) > 1e-6 || math.Abs(got.Top-c.Top) > 1e-6 ||
 				math.Abs(got.Width-c.Width) > 1e-6 || math.Abs(l.Alpha-c.Alpha) > 1e-9 || math.Abs(l.Gain-c.Look.Gain) > 1e-12 {
 				t.Fatalf("frame %d car %d: %+v (clip %+v), want %+v", frame, i, l, got, c)
@@ -450,9 +453,18 @@ func TestTrainMovesWithTheMotion(t *testing.T) {
 	pose := Place(sc.Motion.PoseFromTurns(a.osc.Turns(0), 640, 360), 640, 360)
 	sx := pose.Width / 640
 	for i := range fa.Layers {
-		ca, cb := *fa.Layers[i].Clip, *fb.Layers[i].Clip
+		ca, cb := carRect(fa.Layers[i]), carRect(fb.Layers[i])
 		if math.Abs(ca.Left-(pose.Left+cb.Left*sx)) > 1e-9 || math.Abs(ca.Width-cb.Width*sx) > 1e-9 {
 			t.Fatalf("car %d: %+v, want %+v moved by %+v", i, ca, cb, pose)
 		}
 	}
+}
+
+// carRect is where a train's car is: its clip, or for the whole image, its
+// quad.
+func carRect(l Layer) Rect {
+	if l.Clip != nil {
+		return *l.Clip
+	}
+	return Rect{Left: l.Quad.Left, Top: l.Quad.Top, Width: l.Quad.Width, Height: l.Quad.Height}
 }

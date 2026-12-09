@@ -1,6 +1,7 @@
 package look
 
 import (
+	"bytes"
 	"image"
 	"image/color"
 	"math"
@@ -167,5 +168,44 @@ func TestBlurThenGradeIsApply(t *testing.T) {
 	}
 	if Blur(src, Params{}).RGBAAt(10, 10) != src.RGBAAt(10, 10) {
 		t.Error("no blur should leave the image")
+	}
+}
+
+// Blur and Grade are Apply's arithmetic, done row by row: the same bytes,
+// grain included, from any part of an image.
+func TestBlurAndGradeAreApplyExactly(t *testing.T) {
+	big := testImage(90, 70)
+	src := big.SubImage(image.Rect(13, 7, 77, 55)).(*image.RGBA)
+	for _, name := range []string{"dream", "muted", "grit", "tunnel"} {
+		g, _ := grade.Get(name)
+		p := ForGrade(g, 400)
+
+		// The blur as Apply does it, rounded to 8 bits.
+		b := src.Bounds()
+		w, h := b.Dx(), b.Dy()
+		px := make([][3]float64, w*h)
+		for y := range h {
+			for x := range w {
+				c := src.RGBAAt(b.Min.X+x, b.Min.Y+y)
+				px[y*w+x] = [3]float64{float64(c.R), float64(c.G), float64(c.B)}
+			}
+		}
+		px = blur(px, w, h, p)
+		blurred := Blur(src, p)
+		for i, v := range px {
+			got := blurred.RGBAAt(i%w, i/w)
+			want := color.RGBA{uint8(math.Round(clip(v[0]))), uint8(math.Round(clip(v[1]))), uint8(math.Round(clip(v[2]))), 255}
+			if got != want {
+				t.Fatalf("%s: blur at %d: %v, want %v", name, i, got, want)
+			}
+		}
+
+		noBlur := p
+		noBlur.BlurNu, noBlur.BlurRadius = 0, 0
+		want := Apply(src, noBlur, rand.New(rand.NewPCG(3, 4))) //nolint:gosec // grain, not security
+		got := Grade(src, p, rand.New(rand.NewPCG(3, 4)))       //nolint:gosec // grain, not security
+		if !bytes.Equal(got.Pix, want.Pix) {
+			t.Errorf("%s: Grade differs from Apply without the blur", name)
+		}
 	}
 }
