@@ -4,6 +4,7 @@ Guidance for agents and contributors working in this repository.
 
 - [CONTEXT.md](CONTEXT.md) is the glossary: layout, grade, motion and their parts. Use its terms.
 - [docs/live.md](docs/live.md) is the design and plan for `nltl-live`, a second tool in this repo that plays scenes live from audio input. Built through M5b: `check`, `devices`, `still`, `track`, and `play` (live from an audio input under a supervisor that restarts it after a crash, or `--audio` rehearsing against a recording, with live controls). The user-facing docs are the guide's live section (docs/guide.md).
+- [docs/one-engine.md](docs/one-engine.md) is the plan (not started) for making nltl-live's renderer the only one, in both tools, and dropping ffmpeg parity. Read it before adding visual effects.
 - [docs/adr/](docs/adr/) records decisions that would otherwise look surprising (e.g. [why presets were split into grade and motion](docs/adr/0001-split-presets-into-grade-and-motion.md)).
 
 ## Writing
