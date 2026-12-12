@@ -95,6 +95,10 @@ jobs:
 
   integration:
     needs: changes
+    # Pull requests only: main takes nothing but tested PRs (the ruleset
+    # requires them up to date), so a push needs only the ci job, which keeps
+    # the caches PRs restore warm.
+    if: github.event_name == 'pull_request'
     # With a real ffmpeg (Ubuntu's is 6.x; the grid layout needs >= 5.1):
     # renders a short clip of every layout, follows a recording with
     # nltl-live track, and checks nltl-live's look against ffmpeg's filters.
@@ -109,7 +113,7 @@ jobs:
       - uses: jdx/mise-action@v3
         if: needs.changes.outputs.code == 'true'
         with:
-          install_args: go
+          # The whole toolset, not just Go, so it shares the ci job's cache.
           cache: true
       - name: Integration tests with ffmpeg
         if: needs.changes.outputs.code == 'true'
@@ -117,6 +121,10 @@ jobs:
 
   build:
     needs: changes
+    # Pull requests only: main takes nothing but tested PRs (the ruleset
+    # requires them up to date), so a push needs only the ci job, which keeps
+    # the caches PRs restore warm.
+    if: github.event_name == 'pull_request'
     # Cross-compile check: the tools are used on macOS, so make sure they build
     # there too. nltl-live's window and audio are macOS-only, and Ebitengine
     # needs no cgo there, so this builds them; running them is checked by hand
@@ -135,7 +143,7 @@ jobs:
       - uses: jdx/mise-action@v3
         if: needs.changes.outputs.code == 'true'
         with:
-          install_args: go
+          # The whole toolset, not just Go, so it shares the ci job's cache.
           cache: true
       - name: Build for ${{ matrix.goos }}/${{ matrix.goarch }}
         if: needs.changes.outputs.code == 'true'

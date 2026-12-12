@@ -23,7 +23,7 @@ Trying the tools by hand:
 
 ## CI
 
-`.github/workflows/ci.yml` runs the tasks of `mise run ci` as separate steps. Keep the two lists in sync. CI also runs `test:integration` and a cross-compile matrix.
+`.github/workflows/ci.yml` runs the tasks of `mise run ci` as separate steps. Keep the two lists in sync. CI also runs `test:integration` and a cross-compile matrix, on pull requests only. A push to main runs just the `ci` job, which keeps the caches warm for PRs.
 
 When a PR or push changes only `.md` files, every job still runs (main's ruleset requires their checks) but skips its steps. Gate any new step or job the same way (`if: needs.changes.outputs.code == 'true'`). Don't use `paths-ignore` or a job-level `if`: required checks would stay pending.
 
