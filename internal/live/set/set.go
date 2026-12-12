@@ -28,23 +28,24 @@ import (
 	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
 )
 
-// Layouts a scene can have. nltl-live plays only single and layers so far
-// (Live); nltl-animate renders them all.
+// Layouts a scene can have. nltl-live plays single, layers and patchwork
+// so far (Live); nltl-animate renders them all.
 const (
-	Single = "single"
-	Layers = "layers"
-	Grid   = "grid"
-	Train  = "train"
+	Single    = "single"
+	Layers    = "layers"
+	Grid      = "grid"
+	Patchwork = "patchwork"
+	Train     = "train"
 )
 
 // Live reports whether nltl-live can play a scene with this layout yet.
-func Live(layout string) bool { return layout == Single || layout == Layers }
+func Live(layout string) bool { return layout == Single || layout == Layers || layout == Patchwork }
 
-// What a grid's tiles show.
+// What a grid's tiles, or a patchwork's patches, show.
 const (
-	// Same shows one image in every tile, switching together.
+	// Same shows one image in every tile (patch), switching together.
 	Same = "same"
-	// Mixed gives every tile its own image, all switching together.
+	// Mixed gives every tile (patch) its own image, all switching together.
 	Mixed = "mixed"
 )
 
@@ -106,6 +107,12 @@ type Scene struct {
 	// a single image).
 	GridN int
 	Tiles string
+	// PatchN is a patchwork's number of patches, Uneven how different
+	// their sizes are (0–100), and Patches Same or Mixed (Same with a
+	// single image). The scene's seed picks the cuts.
+	PatchN  int
+	Uneven  float64
+	Patches string
 	// Train is a train's track: copies, spacing, beats per passing car,
 	// offset, field of view, vanishing point and fog. Its BG, Variety and
 	// Seed are left to whoever draws it.
@@ -159,6 +166,8 @@ type sceneFile struct {
 	Spread         *float64 `yaml:"spread"`
 	N              *int     `yaml:"n"`
 	Tiles          string   `yaml:"tiles"`
+	Patches        string   `yaml:"patches"`
+	Uneven         *float64 `yaml:"uneven"`
 	Copies         *int     `yaml:"copies"`
 	Spacing        *float64 `yaml:"spacing"`
 	Beats          *float64 `yaml:"beats"`
@@ -331,14 +340,22 @@ func resolve(f file, path string) (*Set, []string) {
 		case Single, Layers:
 		case Grid:
 			resolveGrid(&sc, sf, sceneFail)
+		case Patchwork:
+			resolvePatchwork(&sc, sf, sceneFail)
 		case Train:
 			resolveTrain(&sc, sf, sceneFail)
 		default:
-			sceneFail("layout must be single, grid, train or layers, got %q", sc.Layout)
+			sceneFail("layout must be single, grid, patchwork, train or layers, got %q", sc.Layout)
+		}
+		if sc.Layout != Grid && sc.Layout != Patchwork && sf.N != nil {
+			sceneFail("n is only for the grid and patchwork layouts")
 		}
 		if sc.Layout != Grid {
-			only(sceneFail, Grid, sf.N != nil, "n")
 			only(sceneFail, Grid, sf.Tiles != "", "tiles")
+		}
+		if sc.Layout != Patchwork {
+			only(sceneFail, Patchwork, sf.Patches != "", "patches")
+			only(sceneFail, Patchwork, sf.Uneven != nil, "uneven")
 		}
 		if sc.Layout != Train {
 			for _, k := range []struct {
@@ -394,6 +411,9 @@ func resolve(f file, path string) (*Set, []string) {
 		if sc.Tiles == Mixed && len(sc.Images) < 2 {
 			sc.Tiles = Same // as in nltl-animate: one image can't be mixed
 		}
+		if sc.Patches == Mixed && len(sc.Images) < 2 {
+			sc.Patches = Same
+		}
 
 		var err error
 		if sc.Grade, err = findGrade(cfg, orString(sf.Grade, grade.Default)); err != nil {
@@ -433,6 +453,25 @@ func resolveGrid(sc *Scene, sf sceneFile, fail func(string, ...any)) {
 	sc.Tiles = orString(sf.Tiles, Same)
 	if sc.Tiles != Same && sc.Tiles != Mixed {
 		fail("tiles must be same or mixed, got %q", sc.Tiles)
+	}
+}
+
+// resolvePatchwork reads a patchwork scene's own keys. Patches always
+// cover, so fit doesn't apply.
+func resolvePatchwork(sc *Scene, sf sceneFile, fail func(string, ...any)) {
+	sc.PatchN = or(sf.N, layout.DefaultPatches)
+	sc.Uneven = or(sf.Uneven, layout.DefaultUneven)
+	if err := layout.ValidatePatchwork(sc.PatchN, sc.Uneven); err != nil {
+		for _, e := range strings.Split(err.Error(), "\n") {
+			fail("%s", e)
+		}
+	}
+	sc.Patches = orString(sf.Patches, Same)
+	if sc.Patches != Same && sc.Patches != Mixed {
+		fail("patches must be same or mixed, got %q", sc.Patches)
+	}
+	if sf.Fit != "" {
+		fail("fit is not for patchwork: every patch is filled by its image")
 	}
 }
 

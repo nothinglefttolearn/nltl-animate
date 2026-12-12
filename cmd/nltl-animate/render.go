@@ -30,16 +30,18 @@ import (
 type layoutName string
 
 const (
-	layoutSingle layoutName = "single"
-	layoutGrid   layoutName = "grid"
-	layoutTrain  layoutName = "train"
-	layoutLayers layoutName = "layers"
+	layoutSingle    layoutName = "single"
+	layoutGrid      layoutName = "grid"
+	layoutTrain     layoutName = "train"
+	layoutLayers    layoutName = "layers"
+	layoutPatchwork layoutName = "patchwork"
 )
 
-// Grid tile modes when the grid has several images.
+// What a grid's tiles, or a patchwork's patches, show when there are
+// several images.
 const (
-	tilesSame  = "same"  // every tile shows the same image, switching together
-	tilesMixed = "mixed" // every tile has its own image sequence
+	tilesSame  = "same"  // every tile (patch) shows the same image, switching together
+	tilesMixed = "mixed" // every tile (patch) has its own image sequence
 )
 
 // defaultHoldFrames is how long each image shows in a silent loop when
@@ -91,6 +93,11 @@ type renderOptions struct {
 	GridN int
 	Tiles string // tilesSame or tilesMixed
 
+	// patchwork
+	PatchN  int     // how many patches
+	Patches string  // tilesSame or tilesMixed
+	Uneven  float64 // how uneven the patches are, 0–100
+
 	// train (Train.BPM and Train.BG are filled from BPM and BG)
 	Train layout.TrainOptions
 
@@ -109,6 +116,9 @@ func defaultRenderOptions() renderOptions {
 		MotionName: motion.Default,
 		GridN:      3,
 		Tiles:      tilesSame,
+		PatchN:     layout.DefaultPatches,
+		Patches:    tilesSame,
+		Uneven:     layout.DefaultUneven,
 		Train:      layout.DefaultTrainOptions(),
 		Layers:     layout.DefaultLayersOptions(),
 		BG:         "#000000",
@@ -216,6 +226,22 @@ func (o *renderOptions) validate() error {
 		default:
 			return fmt.Errorf("--tiles must be %q or %q, got %q", tilesSame, tilesMixed, o.Tiles)
 		}
+	case layoutPatchwork:
+		if o.PatchN < layout.MinPatches || o.PatchN > layout.MaxPatches {
+			return fmt.Errorf("--n must be between %d and %d, got %d", layout.MinPatches, layout.MaxPatches, o.PatchN)
+		}
+		if o.Uneven < 0 || o.Uneven > 100 {
+			return fmt.Errorf("--uneven must be between 0 and 100, got %g", o.Uneven)
+		}
+		switch o.Patches {
+		case tilesSame:
+		case tilesMixed:
+			if len(o.ImagePaths) < 2 {
+				return errors.New("--patches mixed needs at least 2 images")
+			}
+		default:
+			return fmt.Errorf("--patches must be %q or %q, got %q", tilesSame, tilesMixed, o.Patches)
+		}
 	case layoutTrain:
 		bg, err := layout.ParseColor(o.BG)
 		if err != nil {
@@ -241,14 +267,14 @@ func (o *renderOptions) validate() error {
 }
 
 // holds reports whether the layout shows its images in holds, one after
-// another: single and grid. (Train and layers show several images at once
-// instead.)
+// another: single, grid and patchwork. (Train and layers show several
+// images at once instead.)
 func (o *renderOptions) holds() bool {
-	return o.Layout == layoutSingle || o.Layout == layoutGrid
+	return o.Layout == layoutSingle || o.Layout == layoutGrid || o.Layout == layoutPatchwork
 }
 
 // switches reports whether the clip switches between images over time:
-// single and grid with several images.
+// single, grid and patchwork with several images.
 func (o *renderOptions) switches() bool {
 	return len(o.ImagePaths) > 1 && o.holds()
 }
@@ -262,9 +288,9 @@ func (o *renderOptions) steps() bool {
 
 // seeded reports whether the clip uses the random seed: for the image order
 // (single, grid and train shuffle several images; layers keep the order
-// given) or the appearances.
+// given), the appearances, or a patchwork's cuts.
 func (o *renderOptions) seeded() bool {
-	return len(o.ImagePaths) > 1 && o.Layout != layoutLayers || o.Varied != ""
+	return len(o.ImagePaths) > 1 && o.Layout != layoutLayers || o.Varied != "" || o.Layout == layoutPatchwork
 }
 
 // variedParts names what m varies per appearance, for the summary: "shade",
@@ -360,6 +386,11 @@ func (o *renderOptions) outputPath(at time.Time) string {
 	case layoutGrid:
 		suffix = "grid" + strconv.Itoa(o.GridN)
 		if o.switches() && o.Tiles == tilesMixed {
+			suffix += "_mixed"
+		}
+	case layoutPatchwork:
+		suffix = "patchwork" + strconv.Itoa(o.PatchN)
+		if o.switches() && o.Patches == tilesMixed {
 			suffix += "_mixed"
 		}
 	default:
@@ -511,6 +542,23 @@ func (o *renderOptions) videoInput(m motion.Motion, g grade.Grade) (ffmpeg.Optio
 		}
 		return ffmpeg.Options{Frames: src, Filter: layout.Filter(m, g, w, h, o.BPM)}, nil
 
+	case o.Layout == layoutPatchwork:
+		patches := layout.Patches(o.PatchN, o.Uneven, float64(w)/float64(h), o.Seed)
+		sheets := make([]*image.RGBA, 0, len(o.ImagePaths))
+		for _, path := range o.ImagePaths {
+			img, err := frames.Load(path)
+			if err != nil {
+				return ffmpeg.Options{}, err
+			}
+			sheets = append(sheets, layout.PatchworkSheet(img, patches, w, h))
+		}
+		src, err := layout.NewPatchwork(sheets, patches, o.holdFrames(), o.Seed, o.Patches == tilesMixed && o.switches())
+		if err != nil {
+			return ffmpeg.Options{}, err
+		}
+		src.Loop, src.Motion, src.BPM, src.Variety = o.NoAudio, m, o.BPM, m.Variety(o.Seed)
+		return ffmpeg.Options{Frames: src, Filter: layout.PatchworkFilter(m, g, o.BPM)}, nil
+
 	case o.Layout == layoutLayers:
 		imgs, err := loadCovered(o.ImagePaths, w, h)
 		if err != nil {
@@ -566,6 +614,20 @@ func (o *renderOptions) layoutSummary() string {
 		default:
 			return fmt.Sprintf("%s, %d images, same in every tile, new image %s (seed %d)",
 				grid, len(o.ImagePaths), o.holdSummary(), o.Seed)
+		}
+	case layoutPatchwork:
+		pw := fmt.Sprintf("patchwork — %d patches, uneven %s", o.PatchN, fmtFloat(o.Uneven))
+		switch {
+		case !o.switches() && o.Varied != "":
+			return fmt.Sprintf("%s, a new %s in every patch %s (seed %d)", pw, o.Varied, o.holdSummary(), o.Seed)
+		case !o.switches():
+			return fmt.Sprintf("%s (seed %d)", pw, o.Seed)
+		case o.Patches == tilesMixed:
+			return fmt.Sprintf("%s, %d images mixed across the patches, new images %s (seed %d)",
+				pw, len(o.ImagePaths), o.holdSummary(), o.Seed)
+		default:
+			return fmt.Sprintf("%s, %d images, same in every patch, new image %s (seed %d)",
+				pw, len(o.ImagePaths), o.holdSummary(), o.Seed)
 		}
 	case layoutTrain:
 		rate := fmtFloat(o.Train.Speed) + " per second"
@@ -660,6 +722,10 @@ func (o *renderOptions) headlessCommand() string {
 	case layoutGrid:
 		flagIf(true, "--n", strconv.Itoa(o.GridN))
 		flagIf(o.switches() && o.Tiles != d.Tiles, "--tiles", o.Tiles)
+	case layoutPatchwork:
+		flagIf(true, "--n", strconv.Itoa(o.PatchN))
+		flagIf(o.switches() && o.Patches != d.Patches, "--patches", o.Patches)
+		flagIf(o.Uneven != d.Uneven, "--uneven", fmtFloat(o.Uneven))
 	case layoutTrain:
 		t, dt := o.Train, d.Train
 		flagIf(t.Copies != dt.Copies, "--copies", strconv.Itoa(t.Copies))

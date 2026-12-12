@@ -115,7 +115,7 @@ func layoutCmd(l layoutName, use, short, long string, extra func(*cobra.Command,
 }
 
 // addSwitchFlags registers the flags for layouts that switch between several
-// images, or appearances, over time (single and grid).
+// images, or appearances, over time (single, grid and patchwork).
 func addSwitchFlags(cmd *cobra.Command, o *renderOptions) {
 	f := cmd.Flags()
 	f.IntVar(&o.Hold, "hold", o.Hold, "with several images or a shade, flip or reframe: frames to show each image for (default: 1 beat, or 15 without a tempo)")
@@ -149,6 +149,51 @@ with a single image.`,
 		func(cmd *cobra.Command, o *renderOptions) {
 			cmd.Flags().IntVarP(&o.GridN, "n", "n", o.GridN, "tiles per side (1–12)")
 			cmd.Flags().StringVar(&o.Tiles, "tiles", o.Tiles, `with several images: "same" image in every tile, or "mixed"`)
+			addSwitchFlags(cmd, o)
+		},
+	)
+}
+
+func patchworkCmd() *cobra.Command {
+	return layoutCmd(layoutPatchwork,
+		"patchwork <audio> <image> [image...]",
+		"Cut the frame into patches of every size, each filled by an image",
+		`Cuts the frame in two, then cuts the pieces again, until there are --n
+patches: rectangles of different sizes and shapes, meeting with no gaps.
+Each patch shows its image cropped to fill it, so a tall patch shows a strip
+from the middle and a wide one nearly all of it. The cuts stay put for the
+whole clip; --seed picks them.
+
+--uneven sets how different the patches are: 0 makes them as even as the
+count allows, 100 a few large patches and several small ones. No patch is
+ever a thin sliver.
+
+The motion's breath and shake move every patch inside its own edges, at its
+own size, all in sync; its pulse and the grade are applied once over the
+whole frame.
+
+With several images, the patches switch between them at random (never the
+same image twice in a row), every beat with --bpm or as set by
+--hold/--hold-beats:
+
+  --patches same    every patch shows the same image, switching together
+  --patches mixed   each patch shows a different image and switches on its
+                    own sequence (all patches switch at the same moments)
+
+With a motion that has a shade, flip or reframe (e.g. --motion shifting or
+scattered), every patch gets its own at every switch, even with a single
+image.
+
+Every run prints its --seed so a clip can be reproduced exactly.
+
+With --no-audio, the silent clip loops seamlessly: one switch per image, or
+3 seconds with a single image.`,
+		func(cmd *cobra.Command, o *renderOptions) {
+			f := cmd.Flags()
+			f.IntVarP(&o.PatchN, "n", "n", o.PatchN,
+				fmt.Sprintf("number of patches (%d–%d)", layout.MinPatches, layout.MaxPatches))
+			f.Float64Var(&o.Uneven, "uneven", o.Uneven, "how different the patches' sizes are: 0 as even as possible, 100 very")
+			f.StringVar(&o.Patches, "patches", o.Patches, `with several images: "same" image in every patch, or "mixed"`)
 			addSwitchFlags(cmd, o)
 		},
 	)

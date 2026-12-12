@@ -7,7 +7,7 @@ Animates still images to music: a track and one or more images become a square v
 ### Arrangement
 
 **Layout**:
-How the images are arranged in the frame and how they get there: one image, a tiled grid, a perspective track, or a stack of layers. Says nothing about how the result looks.
+How the images are arranged in the frame and how they get there: one image, a tiled grid, a patchwork of rectangles, a perspective track, or a stack of layers. Says nothing about how the result looks.
 _Avoid_: Style, mode, scene
 
 **Single**:
@@ -15,6 +15,14 @@ The layout showing one image filling the frame. The default layout.
 
 **Grid**:
 The layout tiling the frame N×N, every tile moving in sync.
+
+**Patchwork**:
+The layout cutting the frame, again and again, into patches of different sizes and shapes, each showing its image cropped to fill it. The cuts stay put; the images switch inside them and move at each patch's own size.
+_Avoid_: Collage, mosaic, random grid
+
+**Patch**:
+One rectangle of a patchwork. Unlike a grid's tiles, patches differ in size and shape.
+_Avoid_: Tile, cell, panel
 
 **Train**:
 The layout in which copies of the images travel along a perspective track and pass the viewer on the left, like a train going by.
@@ -42,7 +50,7 @@ The part of a motion where the whole frame swells brighter and darker, once ever
 _Avoid_: Brightness amplitude, flash
 
 **Shade**:
-The part of a motion where each appearance of an image (a new image in a tile, a new car on the train) is shown a little lighter or a little darker than the original, and stays that way while it is on screen. Its strength is the largest brightness change, as a percentage. Unlike the pulse, it does not swell with the beat and is not the same across the frame.
+The part of a motion where each appearance of an image (a new image in a tile or patch, a new car on the train) is shown a little lighter or a little darker than the original, and stays that way while it is on screen. Its strength is the largest brightness change, as a percentage. Unlike the pulse, it does not swell with the beat and is not the same across the frame.
 _Avoid_: Tint, flicker, color variation, exposure
 
 **Flip**:
@@ -54,7 +62,7 @@ The part of a motion where each appearance of an image shows a random part of it
 _Avoid_: Crop, zoom, detail, punch-in
 
 **Appearance**:
-One showing of an image: a new image in a single or a tile at a switch, a car on the train, a layer for the whole clip. Shade, flip and reframe are picked per appearance.
+One showing of an image: a new image in a single, a tile or a patch at a switch, a car on the train, a layer for the whole clip. Shade, flip and reframe are picked per appearance.
 _Avoid_: Instance, occurrence
 
 **Still**:

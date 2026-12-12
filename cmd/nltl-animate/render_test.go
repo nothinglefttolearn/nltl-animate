@@ -103,6 +103,15 @@ func TestValidate(t *testing.T) {
 		}, ""},
 		{"grid mixed needs two", func(o *renderOptions) { o.Layout, o.Tiles = layoutGrid, tilesMixed }, "at least 2 images"},
 		{"grid bad tiles", func(o *renderOptions) { o.Layout, o.Tiles = layoutGrid, "random" }, "--tiles"},
+		{"patchwork ok", func(o *renderOptions) { o.Layout = layoutPatchwork }, ""},
+		{"patchwork too few", func(o *renderOptions) { o.Layout, o.PatchN = layoutPatchwork, 1 }, "--n must be between 2 and 32"},
+		{"patchwork too many", func(o *renderOptions) { o.Layout, o.PatchN = layoutPatchwork, 33 }, "--n must be between 2 and 32"},
+		{"patchwork uneven", func(o *renderOptions) { o.Layout, o.Uneven = layoutPatchwork, 120 }, "--uneven"},
+		{"patchwork mixed", func(o *renderOptions) {
+			o.Layout, o.ImagePaths, o.Patches = layoutPatchwork, []string{"a", "b"}, tilesMixed
+		}, ""},
+		{"patchwork mixed needs two", func(o *renderOptions) { o.Layout, o.Patches = layoutPatchwork, tilesMixed }, "at least 2 images"},
+		{"patchwork bad patches", func(o *renderOptions) { o.Layout, o.Patches = layoutPatchwork, "random" }, "--patches"},
 		{"train bad bg", func(o *renderOptions) { o.Layout, o.BG = layoutTrain, "red" }, "--bg"},
 		{"train bad option", func(o *renderOptions) { o.Layout, o.Train.Fog = layoutTrain, 3 }, "fog"},
 		{"layers several images", func(o *renderOptions) { o.Layout, o.ImagePaths = layoutLayers, []string{"a", "b", "c"} }, ""},
@@ -194,6 +203,8 @@ func TestOutputPath(t *testing.T) {
 		{func() renderOptions { return opts(layoutGrid, "a", "b") }, "nltl_animate_grid3_audio_" + stamp + ".mp4"},
 		{func() renderOptions { o := opts(layoutGrid, "a", "b"); o.Tiles = tilesMixed; return o }, "nltl_animate_grid3_mixed_audio_" + stamp + ".mp4"},
 		{func() renderOptions { o := opts(layoutTrain, "i"); o.Preview = true; return o }, "nltl_animate_train_audio_preview_" + stamp + ".mp4"},
+		{func() renderOptions { return opts(layoutPatchwork, "i") }, "nltl_animate_patchwork7_audio_" + stamp + ".mp4"},
+		{func() renderOptions { o := opts(layoutPatchwork, "a", "b"); o.Patches = tilesMixed; return o }, "nltl_animate_patchwork7_mixed_audio_" + stamp + ".mp4"},
 	}
 	for _, c := range cases {
 		o := c.o()
@@ -467,6 +478,30 @@ func TestCLILayouts(t *testing.T) {
 		}
 	})
 
+	t.Run("patchwork", func(t *testing.T) {
+		args, stdin := runCLI(t, "patchwork", "--bpm", "120", "--n", "5", "--uneven", "80", "--seed", "3", audio, red, blue)
+		if argAfter(args, "-i") != "pipe:0" || argAfter(args, "-video_size") != "1080x1080" || stdin != frameBytes {
+			t.Errorf("patchwork should stream whole frames: %v (stdin %s)", args, stdin)
+		}
+		// Each patch moves in Go; the filter only pulses and grades.
+		if fc := argAfter(args, "-filter_complex"); strings.Contains(fc, "zoompan") || !strings.Contains(fc, "noise=") {
+			t.Errorf("patchwork filter = %s", fc)
+		}
+		if out := args[len(args)-1]; !strings.HasSuffix(out, "nltl_animate_patchwork5_audio_"+stamp+".mp4") {
+			t.Errorf("output = %s", out)
+		}
+	})
+
+	t.Run("patchwork mixed", func(t *testing.T) {
+		args, stdin := runCLI(t, "patchwork", "--bpm", "120", "--patches", "mixed", audio, red, blue)
+		if stdin != frameBytes {
+			t.Errorf("ffmpeg read %s bytes, want %s", stdin, frameBytes)
+		}
+		if out := args[len(args)-1]; !strings.HasSuffix(out, "nltl_animate_patchwork7_mixed_audio_"+stamp+".mp4") {
+			t.Errorf("output = %s", out)
+		}
+	})
+
 	t.Run("train with several images", func(t *testing.T) {
 		args, stdin := runCLI(t, "train", "--copies", "5", audio, red, blue)
 		if argAfter(args, "-i") != "pipe:0" || stdin != frameBytes {
@@ -648,6 +683,11 @@ func TestLoopFrames(t *testing.T) {
 		{"several images shaded", func(o *renderOptions) { o.ImagePaths, o.Varied = []string{"a", "b"}, "shade" }, 2 * defaultHoldFrames},
 		{"train shaded", func(o *renderOptions) { o.Layout, o.Varied = layoutTrain, "shade" }, 100},
 		{"layers", func(o *renderOptions) { o.Layout, o.ImagePaths = layoutLayers, []string{"a", "b", "c"} }, 90},
+		{"patchwork one image", func(o *renderOptions) { o.Layout = layoutPatchwork }, 90},
+		{"patchwork mixed", func(o *renderOptions) {
+			o.Layout, o.ImagePaths, o.Patches, o.Hold = layoutPatchwork, []string{"a", "b", "c"}, tilesMixed, 4
+		}, 3 * 4},
+		{"patchwork one image shaded", func(o *renderOptions) { o.Layout, o.Varied = layoutPatchwork, "shade" }, 6 * defaultHoldFrames},
 		{"layers shaded", func(o *renderOptions) {
 			o.Layout, o.ImagePaths, o.Varied, o.BPM = layoutLayers, []string{"a", "b"}, "shade", 120
 		}, 90},
@@ -707,6 +747,11 @@ func TestCLINoAudio(t *testing.T) {
 
 	t.Run("grid mixed", func(t *testing.T) {
 		args, _ := runCLI(t, "grid", "--no-audio", "--n", "2", "--tiles", "mixed", "--bpm", "120", red, blue, green)
+		silent(t, args, "45") // 3 images, a beat (15 frames) each
+	})
+
+	t.Run("patchwork", func(t *testing.T) {
+		args, _ := runCLI(t, "patchwork", "--no-audio", "--patches", "mixed", "--bpm", "120", red, blue, green)
 		silent(t, args, "45") // 3 images, a beat (15 frames) each
 	})
 
