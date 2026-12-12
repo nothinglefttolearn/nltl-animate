@@ -12,7 +12,7 @@ import (
 	"slices"
 
 	"github.com/nothinglefttolearn/nltl-animate/internal/frames"
-	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 	"github.com/nothinglefttolearn/nltl-animate/internal/video"
 )
 
@@ -35,9 +35,9 @@ type TrainOptions struct {
 	// that time. See TrainLoopFrames.
 	LoopFrames int
 
-	// Variety gives every car its own shade, flip and reframe for its
+	// Variation deals every car its own appearance for its
 	// whole trip.
-	Variety motion.Variety
+	Variation variation.Deck
 
 	// Seed picks the order of several images along the train.
 	Seed uint64
@@ -190,7 +190,7 @@ func (t *TrainTrack) Traveled(passed float64) float64 {
 // rest is cut off at its edges) and how opaque it is, fog included.
 type TrainCar struct {
 	Image                    int
-	Look                     motion.Appearance
+	Look                     variation.Appearance
 	Left, Top, Width, Height float64
 	Alpha                    float64
 }
@@ -287,9 +287,9 @@ func (t *TrainTrack) Size() (int, int) { return t.w, t.h }
 // in time.
 type copyState struct {
 	z, alpha float64
-	car      int               // which car of the endless train this copy is right now
-	img      int               // index into Train.imgs
-	look     motion.Appearance // its shade, flip and reframe
+	car      int                  // which car of the endless train this copy is right now
+	img      int                  // index into Train.imgs
+	look     variation.Appearance // its appearance of the variation
 }
 
 // copies returns every copy at time sec, sorted far to near (draw order).
@@ -319,7 +319,7 @@ func (t *TrainTrack) copiesAt(traveled float64) []copyState {
 		alpha := (1 - t.opts.Fog*frac) * clamp01((1-frac)/fadeInFraction)
 		cs[k] = copyState{
 			z: t.near + d, alpha: alpha, car: n,
-			img: t.imageFor(n), look: t.opts.Variety.At(n, t.shadePeriod),
+			img: t.imageFor(n), look: t.opts.Variation.At(n, t.shadePeriod),
 		}
 	}
 	slices.SortFunc(cs, func(a, b copyState) int { return cmp.Compare(b.z, a.z) }) // far first
@@ -373,8 +373,8 @@ func (t *Train) RenderFrame(dst *image.RGBA, i int) {
 	fillRGBA(dst, t.opts.BG)
 	sec := float64(i) / video.FPS
 	for _, c := range t.Cars(sec * t.velocity) {
-		// The mip for the whole image, which a reframe shows larger.
-		mip := MipFor(t.imgs[c.Image].mips, c.Height/c.Look.View.H)
+		// The mip for the whole image, which a reframe or tilt shows larger.
+		mip := MipFor(t.imgs[c.Image].mips, c.Height*c.Look.Magnification(c.Width, c.Height))
 		drawAppearance(dst, mip, c.Look, c.Left, c.Top, c.Width, c.Height, c.Alpha)
 	}
 }
@@ -430,28 +430,27 @@ func halve(src *image.RGBA) *image.RGBA {
 // RGBA. Samples outside src are transparent, which anti-aliases the copy's
 // edges.
 func drawBilinear(dst, src *image.RGBA, left, top, width, height, opacity float64, shade float32) {
-	a := motion.Plain
+	a := variation.Plain
 	a.Gain = float64(shade)
 	drawAppearance(dst, src, a, left, top, width, height, opacity)
 }
 
 // DrawPlaced composites src over dst within the pixels bounds (and dst's
-// bounds): the whole of src goes to the sub-pixel rectangle (left, top,
-// width, height), mirrored as flipX and flipY say, with its brightness times
-// gain and at an extra opacity (premultiplied RGBA). Bilinear: keep the
-// rectangle no smaller than half of src (see MipFor). Past src's edges is
-// transparent, which anti-aliases them, unless clampEdges repeats its edge
-// pixels: for an image cut off at bounds that should fill them.
-func DrawPlaced(dst *image.RGBA, bounds image.Rectangle, src *image.RGBA, left, top, width, height float64,
-	flipX, flipY bool, gain, opacity float64, clampEdges bool) {
-	a := motion.Appearance{Gain: gain, FlipX: flipX, FlipY: flipY}
-	drawPlaced(dst, bounds.Intersect(dst.Bounds()), src, a, left, top, width, height, opacity, clampEdges)
+// bounds): the whole of src goes where p puts it, in black and white if
+// mono, with its brightness times gain and at an extra opacity
+// (premultiplied RGBA). Bilinear: keep it drawn no smaller than half of src
+// (see MipFor). Past src's edges is transparent, which anti-aliases them,
+// unless clampEdges repeats its edge pixels: for an image cut off at bounds
+// that should fill them.
+func DrawPlaced(dst *image.RGBA, bounds image.Rectangle, src *image.RGBA, p variation.Placement,
+	gain float64, mono bool, opacity float64, clampEdges bool) {
+	drawPlaced(dst, bounds.Intersect(dst.Bounds()), src, p, gain, mono, opacity, clampEdges)
 }
 
 // drawAppearance is drawBilinear for one appearance of src: a's view of it,
-// flipped as a says and with a's shade, fills the rectangle; the rest of src
-// is cut off at the rectangle's edges.
-func drawAppearance(dst, src *image.RGBA, a motion.Appearance, left, top, width, height, opacity float64) {
+// flipped, tilted and folded as a says, with a's shade and mono, fills the
+// rectangle; the rest of src is cut off at the rectangle's edges.
+func drawAppearance(dst, src *image.RGBA, a variation.Appearance, left, top, width, height, opacity float64) {
 	db := dst.Bounds()
 	x0 := max(db.Min.X, int(math.Floor(left)))
 	x1 := min(db.Max.X, int(math.Ceil(left+width)))
@@ -460,17 +459,33 @@ func drawAppearance(dst, src *image.RGBA, a motion.Appearance, left, top, width,
 	if x0 >= x1 || y0 >= y1 {
 		return
 	}
-	// Where the whole of src goes: u and v below are texel coordinates.
-	left, top, width, height = a.Place(left, top, width, height)
-	// A closer view cut out of src has no transparent edge to blend into:
-	// its edge pixels are the image's own, so clamp to them instead.
-	drawPlaced(dst, image.Rect(x0, y0, x1, y1), src, a, left, top, width, height, opacity, a.View != motion.Whole)
+	// A closer or turned view cut out of src has no transparent edge to
+	// blend into: its edge pixels are the image's own, so clamp to them
+	// instead.
+	clamp := a.View != variation.Whole || a.Tilt != 0
+	for _, p := range a.Pieces(variation.Rect{Left: left, Top: top, Width: width, Height: height}) {
+		// A fold's halves meet at a rounded pixel, so they neither overlap
+		// nor leave a gap; the rectangle's own edges stay as above.
+		b := image.Rect(x0, y0, x1, y1)
+		if c := p.Clip; c.Left > left {
+			b.Min.X = max(b.Min.X, int(math.Round(c.Left)))
+		}
+		if c := p.Clip; c.Left+c.Width < left+width {
+			b.Max.X = min(b.Max.X, int(math.Round(c.Left+c.Width)))
+		}
+		if c := p.Clip; c.Top > top {
+			b.Min.Y = max(b.Min.Y, int(math.Round(c.Top)))
+		}
+		if c := p.Clip; c.Top+c.Height < top+height {
+			b.Max.Y = min(b.Max.Y, int(math.Round(c.Top+c.Height)))
+		}
+		drawPlaced(dst, b, src, p.Placement, a.Gain, a.Mono, opacity, clamp)
+	}
 }
 
-// drawPlaced draws the whole of src to (left, top, width, height), within
-// the pixels b (inside dst), flipped and shaded as a says (a's view is
-// already placed).
-func drawPlaced(dst *image.RGBA, b image.Rectangle, src *image.RGBA, a motion.Appearance, left, top, width, height, opacity float64, clampEdges bool) {
+// drawPlaced draws the whole of src where p puts it, within the pixels b
+// (inside dst), in black and white if mono, with its brightness times gain.
+func drawPlaced(dst *image.RGBA, b image.Rectangle, src *image.RGBA, p variation.Placement, gain float64, mono bool, opacity float64, clampEdges bool) {
 	x0, x1, y0, y1 := b.Min.X, b.Max.X, b.Min.Y, b.Max.Y
 	if x0 >= x1 || y0 >= y1 {
 		return
@@ -478,10 +493,15 @@ func drawPlaced(dst *image.RGBA, b image.Rectangle, src *image.RGBA, a motion.Ap
 	db := dst.Bounds()
 	sw, sh := src.Bounds().Dx(), src.Bounds().Dy()
 
-	sx := float64(sw) / width
-	sy := float64(sh) / height
+	left, top := p.Left, p.Top
+	sx := float64(sw) / p.Width
+	sy := float64(sh) / p.Height
 	op := float32(opacity)
-	opC := op * float32(a.Gain)
+	opC := op * float32(gain)
+	// A turn samples src along a slant: each pixel's center is turned back
+	// about the pivot first.
+	turned := p.Turn != 0
+	sin, cos := math.Sincos(-p.Turn)
 
 	texel := func(x, y int) (r, g, b, a float32) {
 		if clampEdges {
@@ -496,16 +516,22 @@ func drawPlaced(dst *image.RGBA, b image.Rectangle, src *image.RGBA, a motion.Ap
 	}
 
 	for y := y0; y < y1; y++ {
-		v := (float64(y)+0.5-top)*sy - 0.5
-		if a.FlipY {
-			v = float64(sh) - 1 - v
-		}
-		ty := int(math.Floor(v))
-		fy := float32(v - float64(ty))
+		py := float64(y) + 0.5
 		row := y*dst.Stride - db.Min.Y*dst.Stride
 		for x := x0; x < x1; x++ {
-			u := (float64(x)+0.5-left)*sx - 0.5
-			if a.FlipX {
+			px, qy := float64(x)+0.5, py
+			if turned {
+				dx, dy := px-p.PivotX, qy-p.PivotY
+				px, qy = p.PivotX+dx*cos-dy*sin, p.PivotY+dx*sin+dy*cos
+			}
+			v := (qy-top)*sy - 0.5
+			if p.FlipY {
+				v = float64(sh) - 1 - v
+			}
+			ty := int(math.Floor(v))
+			fy := float32(v - float64(ty))
+			u := (px-left)*sx - 0.5
+			if p.FlipX {
 				u = float64(sw) - 1 - u
 			}
 			tx := int(math.Floor(u))
@@ -526,6 +552,10 @@ func drawPlaced(dst *image.RGBA, b image.Rectangle, src *image.RGBA, a motion.Ap
 			r := (r00*w00 + r10*w10 + r01*w01 + r11*w11) * opC
 			g := (g00*w00 + g10*w10 + g01*w01 + g11*w11) * opC
 			b := (b00*w00 + b10*w10 + b01*w01 + b11*w11) * opC
+			if mono {
+				r = variation.Luma(r, g, b)
+				g, b = r, r
+			}
 
 			// Premultiplied "over": dst = src + dst*(1-srcAlpha).
 			k := 1 - a/255

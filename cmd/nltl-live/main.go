@@ -1,4 +1,4 @@
-// Command nltl-live plays nltl-animate's layouts, grades and motions live,
+// Command nltl-live plays nltl-animate's layouts, grades, motions and variations live,
 // following the music from a DJ mixer. It is being built in milestones (see
 // docs/live.md): it plays a Set live from an audio input, restarting after
 // a crash, or rehearses it against a recording, with live controls

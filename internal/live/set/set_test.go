@@ -52,7 +52,8 @@ scenes:
     images: [images/notebook/*.jpg]
     hold_beats: 8
     grade: mono
-    motion: shifting
+    motion: steady
+    variation: shifting
     seed: 7
     bars: 32
   - name: cutouts
@@ -118,7 +119,8 @@ func TestLoadExample(t *testing.T) {
 	if got := notebook.Images; len(got) != 2 || !strings.HasSuffix(got[0], "001.jpg") {
 		t.Errorf("globs expand, sorted: %v", got)
 	}
-	if notebook.HoldBeats != 8 || notebook.Seed != 7 || notebook.Grade.Name != "mono" || notebook.Motion.Name != "shifting" {
+	if notebook.HoldBeats != 8 || notebook.Seed != 7 || notebook.Grade.Name != "mono" || notebook.Motion.Name != "steady" ||
+		notebook.Variation.Name != "shifting" || notebook.Variation.Shade != 15 {
 		t.Errorf("notebook: %+v", notebook)
 	}
 	if !notebook.Text || notebook.TextColor != s.Text.Color {

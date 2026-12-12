@@ -70,7 +70,7 @@ func interactiveSetup(t *testing.T) (dir string, c interactive.Choices) {
 	blue := writePNG(t, dir, "blue.png", color.RGBA{B: 255, A: 255})
 	return dir, interactive.Choices{
 		Layout: interactive.LayoutSingle, AudioPath: audio, ImagePaths: []string{red, blue},
-		GradeName: "muted", MotionName: "steady", GridN: 3, Tiles: tilesSame, Preview: true,
+		GradeName: "muted", MotionName: "steady", VariationName: "plain", GridN: 3, Tiles: tilesSame, Preview: true,
 	}
 }
 

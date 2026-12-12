@@ -3,18 +3,19 @@ package layout
 import (
 	"image"
 
-	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 )
 
 // vary writes appearance a of src to dst, both the same size and tightly
-// packed: a's view of src filling dst, flipped, with its shade. A flip of
-// the whole image is an exact copy; a closer view is resampled.
-func vary(dst, src *image.RGBA, a motion.Appearance) {
+// packed: a's view of src filling dst, flipped, tilted and folded, in black
+// and white if mono, with its shade. A flip of the whole image is an exact
+// copy; anything that moves the picture is resampled.
+func vary(dst, src *image.RGBA, a variation.Appearance) {
 	switch {
-	case a.View != motion.Whole:
+	case a.Moves():
 		clear(dst.Pix)
 		geometry := a
-		geometry.Gain = 1
+		geometry.Gain, geometry.Mono = 1, false
 		w, h := float64(dst.Bounds().Dx()), float64(dst.Bounds().Dy())
 		drawAppearance(dst, src, geometry, 0, 0, w, h, 1)
 	case a.FlipX || a.FlipY:
@@ -22,8 +23,21 @@ func vary(dst, src *image.RGBA, a motion.Appearance) {
 	default:
 		copy(dst.Pix, src.Pix)
 	}
-	if a.Gain != 1 {
+	switch {
+	case a.Mono:
+		monoPix(dst.Pix, a.Gain)
+	case a.Gain != 1:
 		newShadeTable(a.Gain).copy(dst.Pix, dst.Pix)
+	}
+}
+
+// monoPix turns RGBA pixels black and white in place (variation.Luma), with
+// their brightness times gain, as drawPlaced does.
+func monoPix(pix []byte, gain float64) {
+	g := float32(gain)
+	for i := 0; i+3 < len(pix); i += 4 {
+		y := to8(variation.Luma(float32(pix[i]), float32(pix[i+1]), float32(pix[i+2])) * g)
+		pix[i], pix[i+1], pix[i+2] = y, y, y
 	}
 }
 
@@ -75,7 +89,7 @@ func (t *shadeTable) copy(dst, src []byte) {
 const noShade float32 = 1
 
 // shadePeriod is how many appearances one pass of a looping clip holds, for
-// motion.Variety.At: n frames of hold frames each, times perStep
+// variation.Deck.At: n frames of hold frames each, times perStep
 // appearances per switch. 0 (shades never repeat) when the clip does not
 // loop.
 func shadePeriod(loop bool, n, hold, perStep int) int {

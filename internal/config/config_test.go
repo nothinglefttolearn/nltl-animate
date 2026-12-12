@@ -8,6 +8,7 @@ import (
 
 	"github.com/nothinglefttolearn/nltl-animate/internal/grade"
 	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 )
 
 func writeFile(t *testing.T, content string) string {
@@ -144,5 +145,63 @@ func TestExampleConfigLoads(t *testing.T) {
 	}
 	if _, ok := cfg.GetMotion("slow-breath"); !ok {
 		t.Error("example missing motion slow-breath")
+	}
+}
+
+func TestLoadVariations(t *testing.T) {
+	cfg, err := Parse([]byte(`
+variations:
+  - name: notebook
+    tilt: 6
+    mono: 20
+  - name: more
+    extends: notebook
+    fold: 30
+  - name: plentier
+    extends: plenty
+    tilt: 12
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nb, ok := cfg.GetVariation("notebook")
+	if !ok || nb != (variation.Variation{Name: "notebook", Tilt: 6, Mono: 20}) {
+		t.Errorf("notebook (extends plain): %+v", nb)
+	}
+	more, _ := cfg.GetVariation("more")
+	if more.Tilt != 6 || more.Mono != 20 || more.Fold != 30 || more.Description != "" {
+		t.Errorf("more extends notebook: %+v", more)
+	}
+	plenty, _ := variation.Get("plenty")
+	if p, _ := cfg.GetVariation("plentier"); p.Tilt != 12 || p.Shade != plenty.Shade || p.Fold != plenty.Fold {
+		t.Errorf("plentier extends plenty: %+v", p)
+	}
+	if _, ok := cfg.GetVariation("missing"); ok {
+		t.Error("GetVariation(missing) returned ok")
+	}
+	if _, err := Parse([]byte("variations:\n  - name: wild\n    tilt: 45\n")); err == nil || !strings.Contains(err.Error(), "tilt") {
+		t.Errorf("a 45° tilt: %v", err)
+	}
+}
+
+// A config written before the variation dials left motion fails with a
+// message that says where they went.
+func TestLoadMotionsFromBeforeVariation(t *testing.T) {
+	_, err := Parse([]byte(`
+motions:
+  - name: glitchy
+    breath: 2
+    shade: 10
+    reframe: 50
+  - name: fine
+    breath: 1
+`))
+	if err == nil || !strings.Contains(err.Error(), `motion "glitchy": shade, reframe now belong to a variation`) ||
+		!strings.Contains(err.Error(), "variations:") || strings.Contains(err.Error(), "fine") {
+		t.Errorf("old dials: %v", err)
+	}
+	_, err = Parse([]byte("motions:\n  - name: mine\n    extends: shifting\n"))
+	if err == nil || !strings.Contains(err.Error(), `motion "shifting" is now a variation`) {
+		t.Errorf("extends shifting: %v", err)
 	}
 }

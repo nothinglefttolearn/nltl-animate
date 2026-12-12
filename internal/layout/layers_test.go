@@ -9,6 +9,7 @@ import (
 
 	"github.com/nothinglefttolearn/nltl-animate/internal/grade"
 	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 )
 
 func layersOpts(m string) LayersOptions {
@@ -113,8 +114,9 @@ func TestLayerPhase(t *testing.T) {
 }
 
 func TestLayersShade(t *testing.T) {
-	o := layersOpts("shifting")
-	o.Variety = o.Motion.Variety(3)
+	o := layersOpts("steady")
+	v, _ := variation.Get("shifting")
+	o.Variation = v.Deck(3)
 	grey := solid(20, 20, color.RGBA{R: 128, G: 128, B: 128, A: 255})
 	l, err := NewLayers([]*image.RGBA{grey, grey}, o)
 	if err != nil {

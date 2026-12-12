@@ -1,7 +1,7 @@
-# Custom grades and motions for gig.yaml: looks that sit outside the
-# built-ins, so the example Set covers as much of the dial space as it can.
-# Run `nltl-animate grades --config nltl.yaml` (and `motions`) to see the
-# resolved dials.
+# Custom grades, motions and variations for gig.yaml: looks that sit
+# outside the built-ins, so the example Set covers as much of the dial space
+# as it can. Run `nltl-animate grades --config nltl.yaml` (and `motions`,
+# `variations`) to see the resolved dials.
 
 grades:
   # No grade at all: the artwork exactly as drawn. A baseline to cut to.
@@ -98,24 +98,25 @@ motions:
     pulse: 25
     pulse_beats: 1
 
+variations:
   # Shade at its maximum: each image shown is much lighter or darker than
   # the last. Pair with a short hold_beats.
   - name: flicker
-    extends: steady
     shade: 50
 
   # Reading the page through a loupe: every image shown is a detail of it,
-  # up to 2.5x closer, now and then upside down. Nearly no breath, so the
-  # cut to each new detail does the work.
+  # up to 2.5x closer, now and then upside down, turned a little. Pair with
+  # a motion with nearly no breath, so the cut to each new detail does the
+  # work.
   - name: loupe
-    extends: steady
-    breath: 0.5
     flip: 20
     reframe: 150
+    tilt: 4
 
-  # Every image shown mirrored, upside down or both, and a little lighter or
-  # darker: three cut-outs make a dozen different stacks.
+  # Every image shown mirrored, upside down or both, a little lighter or
+  # darker, and now and then folded into a symmetrical picture: three
+  # cut-outs make a dozen different stacks.
   - name: mirror-hall
-    extends: gentle
     shade: 10
     flip: 100
+    fold: 25

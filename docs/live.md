@@ -24,7 +24,7 @@ Decisions with lasting consequences are in [ADR 0003](adr/0003-live-renders-on-t
 
 Goals:
 
-- **Looks the same as nltl-animate.** A grade or motion means the same thing, with the same dials and numbers, in both tools. Custom grades and motions from `nltl.yaml` work in both, so a look tuned offline plays live unchanged.
+- **Looks the same as nltl-animate.** A grade, motion or variation means the same thing, with the same dials and numbers, in both tools. Custom grades, motions and variations from `nltl.yaml` work in both, so a look tuned offline plays live unchanged.
 - **Runs itself.** The DJ's hands are on the decks. Once started, it follows the music and works through a prepared Set with no input. Every control is optional.
 - **Breathes with the tempo.** Slow, tempo-locked breath, shake and pulse matter more than hitting each kick. When there is no beat, it keeps moving, just not in time.
 - **Never stops showing something.** No black screen, frozen frame or macOS desktop on the projector, whatever happens to the audio, the tracker or the process.
@@ -69,7 +69,7 @@ A sketch. The exact keys get settled while building it.
 
 ```yaml
 # gig-2027-01.yaml
-config: nltl.yaml          # custom grades and motions: the same file nltl-animate reads
+config: nltl.yaml          # custom grades, motions and variations: the same file nltl-animate reads
 bpm_range: [125, 145]      # tracked tempos are folded into this range
 phrase_bars: 16            # scenes change on phrase boundaries
 crossfade_beats: 8         # default crossfade between scenes
@@ -98,7 +98,8 @@ scenes:
     images: [images/notebook/*.jpg]   # globs allowed, as on the command line
     hold_beats: 8                      # switch images every 8 beats
     grade: mono
-    motion: shifting
+    motion: steady
+    variation: shifting                # how each image shown differs (default: plain)
     seed: 7
     bars: 32
 
@@ -118,13 +119,13 @@ scenes:
 Notes:
 
 - Paths are relative to the Set file.
-- Everything a Scene names (grades, motions, layouts) resolves the way nltl-animate's flags do: custom ones from `config` first, then the built-ins.
+- Everything a Scene names (grades, motions, variations, layouts) resolves the way nltl-animate's flags do: custom ones from `config` first, then the built-ins.
 - `fit` matters because the output is 16:9 while artwork is often square. `cover` crops the image to fill the frame. `contain` shows all of it, on `background`. The breath's crop-in still keeps the image's own edges out of view.
 - Colors (`background`, the text's `color`, `text_color`) are nltl-values token names, resolved with its Go package (pinned in `go.mod`), following that repo's "no local copies" rule. A hex color like `#000000` is accepted too, for a color nltl-values doesn't have.
 - Defaults as built:
   - `bpm_range` [125, 145], `phrase_bars` 16, `crossfade_beats` 8, `free_bpm` 100, `wander` 25, `offset_ms` 0, `background` black, `end` loop;
   - text: `every_bars` 64, `bars` 4, `color` art.primary;
-  - per scene: `layout` single, `hold_beats` 4 (live: a switch every bar, where nltl-animate switches every beat), `spread` 1, `grade` muted, `motion` steady, `seed` the scene's number, `fit` cover, `text` true. `bars` is required.
+  - per scene: `layout` single, `hold_beats` 4 (live: a switch every bar, where nltl-animate switches every beat), `spread` 1, `grade` muted, `motion` steady, `variation` plain, `seed` the scene's number, `fit` cover, `text` true. `bars` is required.
 - **Grid, patchwork and train** take nltl-animate's settings, under its flags' names, and only on their own layout:
   - grid: `n` (tiles per side, 1–12, default 3) and `tiles` (`same`, the default, or `mixed`; one image is always the same). `hold_beats` and `fit` work as in single. Tiles take the output's shape, so in 16:9 they are 16:9 too, each image cropped (or contained) to fill its tile. Each tile moves with the motion at its own size and is cut off at its edges, as nltl-animate moves its tiles.
   - patchwork: `n` (how many patches, 2–32, default 7), `uneven` (0–100, default 50) and `patches` (`same`, the default, or `mixed`; one image is always the same). `hold_beats` works as in single. The scene's `seed` picks the cuts, which are made for the output's shape. Each patch shows its image cover-cropped to fill it, so `fit` is refused. Each patch moves with the motion at its own size, all in sync, and is cut off at its edges, as nltl-animate moves its patches. Unlike grid and train, nltl-live plays it.
@@ -178,7 +179,7 @@ internal/live/
 Shared with nltl-animate (already there):
 
 - `internal/grade`, `internal/motion`: the dial structs, built-ins, `Get`, `Names`, `Validate`, `Summary`.
-- `internal/config`: custom grades and motions with `extends`.
+- `internal/config`: custom grades, motions and variations with `extends`.
 - `internal/frames`: decoding and cover-cropping images.
 - `internal/tempo`: the onset envelope and beat-grid scoring, after the refactor below.
 
@@ -263,7 +264,7 @@ Manual actions act on the clock too. None of them moves the beat position: they 
 
 - **Output size:** the display's native resolution (normally 1920×1080 at 60 Hz), fullscreen on the chosen display (`ebiten.SetMonitor`). Rehearsal is windowed at 1280×720.
 - **Pipeline per frame:**
-  1. **Layout pass:** draw each visible image as a textured quad into an offscreen buffer the size of the output. Each quad's transform comes from its pose (zoom, x, y, as in `Layers.RenderFrame`) and its appearance (a reframe makes it larger, a flip mirrors it), and is multiplied by its shade gain. `fit` applies before the pose. A patchwork's patch draws only its part of the image (a sub-image of its sheet, so the GPU never samples a neighboring patch) into a sub-image of the buffer, which cuts it off at the patch's edges.
+  1. **Layout pass:** draw each visible image as a textured quad into an offscreen buffer the size of the output. Each quad's transform comes from its pose (zoom, x, y, as in `Layers.RenderFrame`) and its appearance (a reframe makes it larger, a flip mirrors it, a tilt turns it about the picture's middle, and a fold draws it twice, each half clipped, the second mirrored), and is multiplied by its shade gain; a mono layer goes through a black-and-white color matrix. `fit` applies before the pose. A patchwork's patch draws only its part of the image (a sub-image of its sheet, so the GPU never samples a neighboring patch) into a sub-image of the buffer, which cuts it off at the patch's edges.
   2. **Grade pass:** the blur, in two passes (across, then down). Like nltl-animate's `gblur` with `steps=1`, it's a two-sided exponential kernel (weight ∝ ν^distance), not a Gaussian, with the same variance. Its sigma is defined at 1080 px and scaled by the output height, so a grade looks the same at every size. Grades with no softness skip it.
   3. **Text pass** (only while the text shows): draw the text into the same buffer, after the blur, so it stays sharp under soft grades like `dream`. It still goes through the next pass, so it gets the scene's contrast, saturation, pulse, vignette and grain, and reads as part of the picture.
   4. **Grade pass:** then one shader with the pulse brightness, contrast, saturation, vignette and grain. Grain gets a new seed every frame.
@@ -286,7 +287,7 @@ Manual actions act on the clock too. None of them moves the beat position: they 
 
 - **Length:** a scene plays at least `bars` bars by the clock, then ends on the next phrase boundary (a multiple of `phrase_bars`, counted from the bar origin). In free time there are no phrases, so it ends after `bars` bars of the free clock.
 - **Change:** the next scene crossfades in over the incoming scene's `crossfade_beats` (else the Set's). The crossfade starts at the boundary.
-- **Image switching** in single and grid works as in nltl-animate (every `hold_beats` beats, shuffled by `seed`, with each appearance getting its own shade, flip and reframe). It cuts in locked time and dissolves over about 1 beat in free time.
+- **Image switching** in single and grid works as in nltl-animate (every `hold_beats` beats, shuffled by `seed`, with each appearance getting its own variation). It cuts in locked time and dissolves over about 1 beat in free time.
 - **End of the list:** `loop`, `shuffle` (a new order each time round, never repeating the last scene first) or `hold` (stay on the last scene).
 - **Text:** shows every `every_bars` bars, counted over the whole Set from the bar origin, so in locked time it lands on phrase boundaries. In free time it keeps the same rhythm on the free clock. It fades in and out over 1 beat within its `bars`. If it's due during a crossfade, it shows as soon as the crossfade ends (so at most the crossfade's beats late). That's needed because scene changes are phrase-aligned too: 32-bar scenes in 16-bar phrases change at bar 64, exactly when the text is due, every time, and skipping would mean never showing it. If the scene it would show on has `text: false`, or it's due during a blackout, it skips that turn, so it never turns up bars late. A scene change while it shows takes the text out with the outgoing scene. The `text` action shows it right away, even on a `text: false` scene, since pressing the key is a deliberate choice.
 - **Hold** stops the countdown. The current scene loops until hold is released, and then ends at the next phrase boundary (in free time, at once if its bars are up).

@@ -11,6 +11,7 @@ import (
 	"github.com/nothinglefttolearn/nltl-animate/internal/layout"
 	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
 	"github.com/nothinglefttolearn/nltl-animate/internal/outdir"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 )
 
 // addRenderFlags registers the flags every rendering command shares.
@@ -20,6 +21,8 @@ func addRenderFlags(cmd *cobra.Command, o *renderOptions) {
 		"how the picture looks: "+strings.Join(grade.Names(), ", ")+", or custom from --config")
 	f.StringVar(&o.MotionName, "motion", o.MotionName,
 		"how the picture moves with the beat: "+strings.Join(motion.Names(), ", ")+", or custom from --config")
+	f.StringVar(&o.VariationName, "variation", o.VariationName,
+		"how every image shown differs from the original: "+strings.Join(variation.Names(), ", ")+", or custom from --config")
 	f.Var(bpmFlag{o}, "bpm", `track BPM for the motion and image switching, "auto", or "disable" to ignore the beat (default: detected from the audio; 120 with --no-audio)`)
 	f.BoolVar(&o.Preview, "preview", o.Preview, "render a short low-quality preview")
 	f.BoolVar(&o.NoAudio, "no-audio", o.NoAudio,
@@ -27,8 +30,8 @@ func addRenderFlags(cmd *cobra.Command, o *renderOptions) {
 	f.BoolVarP(&o.Verbose, "verbose", "v", o.Verbose, "show raw ffmpeg output during render")
 	f.StringVarP(&o.OutputDir, "output-dir", "o", o.OutputDir, "output directory (default: $"+outdir.EnvVar+" if set, else same as audio file, or first image with --no-audio)")
 	f.BoolVar(&o.Overwrite, "overwrite", o.Overwrite, "replace an existing output file without asking")
-	f.StringVarP(&o.ConfigPath, "config", "c", o.ConfigPath, "YAML config file with custom grades and motions")
-	f.Uint64Var(&o.Seed, "seed", o.Seed, "with several images or a shade, flip or reframe: random seed for the image order and appearances (0 = new each run)")
+	f.StringVarP(&o.ConfigPath, "config", "c", o.ConfigPath, "YAML config file with custom grades, motions and variations")
+	f.Uint64Var(&o.Seed, "seed", o.Seed, "with several images or a variation: random seed for the image order and appearances (0 = new each run)")
 }
 
 // bpmFlag is --bpm: a whole number, "auto" to detect it from the audio, or
@@ -118,8 +121,8 @@ func layoutCmd(l layoutName, use, short, long string, extra func(*cobra.Command,
 // images, or appearances, over time (single, grid and patchwork).
 func addSwitchFlags(cmd *cobra.Command, o *renderOptions) {
 	f := cmd.Flags()
-	f.IntVar(&o.Hold, "hold", o.Hold, "with several images or a shade, flip or reframe: frames to show each image for (default: 1 beat, or 15 without a tempo)")
-	f.Float64Var(&o.HoldBeats, "hold-beats", o.HoldBeats, "with several images or a shade, flip or reframe: beats to show each image for (needs --bpm with --no-audio)")
+	f.IntVar(&o.Hold, "hold", o.Hold, "with several images or a variation: frames to show each image for (default: 1 beat, or 15 without a tempo)")
+	f.Float64Var(&o.HoldBeats, "hold-beats", o.HoldBeats, "with several images or a variation: beats to show each image for (needs --bpm with --no-audio)")
 }
 
 func gridCmd() *cobra.Command {
@@ -137,9 +140,8 @@ image twice in a row), every beat with --bpm or as set by --hold/--hold-beats:
   --tiles mixed   each tile shows a different image and switches on its own
                   sequence (all tiles switch at the same moments)
 
-With a motion that has a shade, flip or reframe (e.g. --motion shifting or
-scattered), every tile gets its own at every switch, even with a single
-image.
+With a variation (e.g. --variation shifting or plenty), every tile gets
+its own appearance at every switch, even with a single image.
 
 Every run prints its --seed so a clip can be reproduced exactly.
 
@@ -180,9 +182,8 @@ same image twice in a row), every beat with --bpm or as set by
   --patches mixed   each patch shows a different image and switches on its
                     own sequence (all patches switch at the same moments)
 
-With a motion that has a shade, flip or reframe (e.g. --motion shifting or
-scattered), every patch gets its own at every switch, even with a single
-image.
+With a variation (e.g. --variation shifting or plenty), every patch gets
+its own appearance at every switch, even with a single image.
 
 Every run prints its --seed so a clip can be reproduced exactly.
 
@@ -217,9 +218,8 @@ line up along the track.
 One copy passes every --beats beats (at the detected tempo unless --bpm is
 given); with --bpm disable, or a silent loop without --bpm, it passes --speed
 copies per second instead. --vanish moves the vanishing point to the right to fill more
-of the frame. The motion and grade are applied over the result; a motion
-with a shade, flip or reframe (e.g. --motion shifting or scattered) gives
-every car its own.
+of the frame. The motion and grade are applied over the result; a
+variation (e.g. --variation scattered) gives every car its own appearance.
 
 With --no-audio, the silent clip loops seamlessly: it lasts while one copy of
 each image passes (at least 3 seconds with a single image), with the speed
@@ -254,8 +254,8 @@ against each other. --spread sets how far apart: 1 (the default) spreads
 them evenly, so with 3 layers each is a third of a breath behind the last;
 0 moves them all together. A stronger motion (e.g. --motion drift or
 nervous) makes the layers move further apart. The pulse and grade are
-applied once over the stacked frame; a motion with a shade, flip or
-reframe (e.g. --motion shifting or scattered) gives every layer its own.
+applied once over the stacked frame; a variation (e.g. --variation
+shifting or askew) gives every layer its own appearance.
 
 Usually 2 to 4 images that sit well together, but any number works.
 

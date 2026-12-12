@@ -15,11 +15,12 @@ Turn a track and a few still images into a square music video: the images breath
   </tr>
 </table>
 
-Every clip combines three separate choices:
+Every clip combines four separate choices:
 
 - a **layout**: how the images are arranged (`single`, `grid` or `train`, above, or `layers`: several images stacked, each moving on its own);
 - a **grade**: how the picture looks (contrast, color, softness, vignette, grain);
-- a **motion**: how it moves with the beat (breath, shake, pulse) and how each image shown differs (shade, flip, reframe).
+- a **motion**: how it moves with the beat (breath, shake, pulse);
+- a **variation**: how each image shown differs from the original (shade, flip, reframe, tilt, mono, fold), so a few images go a long way.
 
 The output is a 1080×1080 MP4. A whole Set of scenes, as the live tool plays it, renders to a 16:9 video with `nltl-animate set mix.wav gig.yaml` (see [the guide](docs/guide.md#rendering-a-set-set)).
 
@@ -60,16 +61,17 @@ nltl-animate track.wav cover.jpg                 # detects the tempo
 nltl-animate --bpm 138 track.wav cover.jpg
 ```
 
-### Grades and Motions
+### Grades, Motions and Variations
 
-The default is the `muted` grade (pulled-back color, grain, a vignette) with the `steady` motion (slow breathing in time). Pick others by name:
+The default is the `muted` grade (pulled-back color, grain, a vignette) with the `steady` motion (slow breathing in time) and the `plain` variation (every image as it is). Pick others by name:
 
 ```bash
 nltl-animate --grade dark --motion restless --bpm 138 track.wav cover.jpg
 nltl-animate --grade clean --motion still track.wav photo.jpg   # a photo that shouldn't move
+nltl-animate --variation plenty --bpm 138 track.wav page.png    # one image, a different picture every beat
 ```
 
-`nltl-animate grades` and `nltl-animate motions` list every option and what it does.
+`nltl-animate grades`, `nltl-animate motions` and `nltl-animate variations` list every option and what it does.
 
 <img src="docs/examples/grades.jpg" alt="The same image under the clean, muted, dark, mono, dream and tunnel grades">
 
@@ -105,7 +107,7 @@ nltl-animate --no-audio --bpm 120 frames/*.png       # each image once, one per 
 
 ### Interactive Mode
 
-Run `nltl-animate` with no arguments, in a folder with your audio and images, and a form asks for everything. It can render a preview, open it, and let you adjust the grade and motion before the full render. Afterwards it prints the equivalent command so you can run it again.
+Run `nltl-animate` with no arguments, in a folder with your audio and images, and a form asks for everything. It can render a preview, open it, and let you adjust the grade, motion and variation before the full render. Afterwards it prints the equivalent command so you can run it again.
 
 ### Live Visuals
 
@@ -119,7 +121,7 @@ nltl-live play set.yaml --input 2i2       # live, from the audio interface, on t
 
 ## Learn more
 
-- [The guide](docs/guide.md) covers each layout, every grade and motion, custom grades and motions in a config file, silent loops, tempo detection and output files.
+- [The guide](docs/guide.md) covers each layout, every grade, motion and variation, custom ones in a config file, silent loops, tempo detection and output files.
 - `nltl-animate --help` and `nltl-animate <layout> --help` list every flag.
 - [CONTEXT.md](CONTEXT.md) defines the terms used throughout.
 

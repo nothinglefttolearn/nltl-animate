@@ -9,6 +9,7 @@ import (
 
 	"github.com/nothinglefttolearn/nltl-animate/internal/grade"
 	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 )
 
 // LayersOptions controls the layers layout. Zero values are not meaningful;
@@ -25,9 +26,9 @@ type LayersOptions struct {
 	// see motion.AssumedBPM).
 	Motion motion.Motion
 	BPM    int
-	// Variety gives every layer its own shade, flip and reframe for the
+	// Variation deals every layer its own appearance for the
 	// whole clip.
-	Variety motion.Variety
+	Variation variation.Deck
 }
 
 func DefaultLayersOptions() LayersOptions {
@@ -51,7 +52,7 @@ type Layers struct {
 	w, h   int
 	images []*image.RGBA
 	phases []float64
-	looks  []motion.Appearance
+	looks  []variation.Appearance
 	opts   LayersOptions
 }
 
@@ -71,7 +72,7 @@ func NewLayers(imgs []*image.RGBA, opts LayersOptions) (*Layers, error) {
 	l := &Layers{w: b.Dx(), h: b.Dy(), images: imgs, opts: opts}
 	for i := range imgs {
 		l.phases = append(l.phases, LayerPhase(i, len(imgs), opts.Spread))
-		l.looks = append(l.looks, opts.Variety.At(i, 0))
+		l.looks = append(l.looks, opts.Variation.At(i, 0))
 	}
 	return l, nil
 }

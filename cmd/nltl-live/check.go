@@ -14,6 +14,7 @@ import (
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/assets"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/set"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/text"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 )
 
 func checkCmd() *cobra.Command {
@@ -52,6 +53,9 @@ func check(w io.Writer, path string) error {
 		parts = append(parts, sc.Layout, plural(len(sc.Images), "image"), sc.Grade.Name, sc.Motion.Name)
 		if sc.FreeMotion.Name != sc.Motion.Name {
 			parts = append(parts, "free: "+sc.FreeMotion.Name)
+		}
+		if sc.Variation.Name != variation.Default {
+			parts = append(parts, sc.Variation.Name)
 		}
 		parts = append(parts, plural(sc.Bars, "bar"))
 		if sc.Fit == set.Contain {

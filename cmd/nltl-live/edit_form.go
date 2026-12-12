@@ -241,6 +241,7 @@ func (huhPrompter) Scene(f sceneForm) error {
 		// Each list on a page of its own, so it shows whole.
 		huh.NewGroup(namedSelect("Grade", "how the picture looks", f.grades, "New grade…", &sc.Grade)),
 		huh.NewGroup(namedSelect("Motion", "how the picture moves with the beat", f.motions, "New motion…", &sc.Motion)),
+		huh.NewGroup(namedSelect("Variation", "how every image shown differs from the original", f.variations, "New variation…", &sc.Variation)),
 		huh.NewGroup(
 			huh.NewInput().Title("Hold").Description("beats each image shows before the next").Validate(validNum(0, 0, true)).Value(&hold),
 		).WithHideFunc(is(set.Single, set.Patchwork)),
@@ -309,7 +310,7 @@ func (huhPrompter) Scene(f sceneForm) error {
 	return nil
 }
 
-// namedSelect is a grade or motion list, custom ones first, ending with
+// namedSelect is a grade, motion or variation list, custom ones first, ending with
 // "New…", showing the highlighted one's dials.
 func namedSelect(title, what string, choices []setedit.Choice, newLabel string, v *string) *huh.Select[string] {
 	sums := map[string]string{newOne: "make a new one, starting from this scene's"}

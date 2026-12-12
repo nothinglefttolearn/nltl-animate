@@ -34,7 +34,7 @@ _Avoid_: Overlay, stack, collage
 ### Treatment
 
 **Motion**:
-A named setting for everything that changes in time with the beat, over the whole frame or per image: breath, shake, pulse, shade, flip and reframe. Chosen independently of the grade; built-in or custom.
+A named setting for everything that moves while on screen in time with the beat: breath, shake and pulse. Chosen independently of the grade and the variation; built-in or custom.
 _Avoid_: Preset, wobble, animation
 
 **Breath**:
@@ -49,27 +49,46 @@ _Avoid_: Jitter, wobble
 The part of a motion where the whole frame swells brighter and darker, once every so many beats. Its strength is the brightness change, as a percentage.
 _Avoid_: Brightness amplitude, flash
 
+**Variation**:
+A named setting for how each appearance of an image differs from the source image and stays that way while it is on screen: its shade, flip, reframe, tilt, mono and fold. It is what gets many different-looking appearances out of few images. Its parts are dealt rather than rolled: a 30% flip flips 3 appearances in every 10, spread out, and a shade or tilt spreads over its whole range, so runs of look-alike appearances are rare. Chosen independently of the grade and the motion; built-in or custom. Whatever moves while on screen is motion; whatever is fixed for one appearance is variation; whatever is fixed for the whole clip is grade.
+_Avoid_: Effect, look, preset, filter
+
 **Shade**:
-The part of a motion where each appearance of an image (a new image in a tile or patch, a new car on the train) is shown a little lighter or a little darker than the original, and stays that way while it is on screen. Its strength is the largest brightness change, as a percentage. Unlike the pulse, it does not swell with the beat and is not the same across the frame.
+The part of a variation where each appearance of an image (a new image in a tile or patch, a new car on the train) is shown a little lighter or a little darker than the original, and stays that way while it is on screen. Its strength is the largest brightness change, as a percentage. Unlike the pulse, it does not swell with the beat and is not the same across the frame.
 _Avoid_: Tint, flicker, color variation, exposure
 
 **Flip**:
-The part of a motion where each appearance of an image may be shown mirrored left to right, upside down, or both (turned half way round), and stays that way while it is on screen. Its strength is the chance, as a percentage, that an appearance is flipped. Never a quarter turn.
+The part of a variation where each appearance of an image may be shown mirrored left to right, upside down, or both (turned half way round), and stays that way while it is on screen. Its strength is the chance, as a percentage, that an appearance is flipped. Never a quarter turn.
 _Avoid_: Rotate, mirror mode, transform
 
 **Reframe**:
-The part of a motion where each appearance of an image shows a random part of it, closer up, filling the picture, and stays that way while it is on screen. Its strength is how much closer it can be, as a percentage: 100 is up to twice as close. Unlike the breath, it does not move.
+The part of a variation where each appearance of an image shows a random part of it, closer up, filling the picture, and stays that way while it is on screen. Its strength is how much closer it can be, as a percentage: 100 is up to twice as close. Unlike the breath, it does not move.
 _Avoid_: Crop, zoom, detail, punch-in
 
+**Tilt**:
+The part of a variation where each appearance of an image is turned a little, clockwise or anticlockwise, and enlarged just enough that its corners never show, and stays that way while it is on screen. Its strength is the largest angle, in degrees. Unlike a flip, it is never a half or quarter turn.
+_Avoid_: Rotate, rotation, spin
+
+**Mono**:
+The part of a variation where each appearance of an image may be shown in black and white, and stays that way while it is on screen. Its strength is the chance, as a percentage, that an appearance is mono.
+_Avoid_: Grayscale, desaturate, black-and-white mode
+
+**Fold**:
+The part of a variation where each appearance of an image may show one half of what is seen mirrored onto the other (left onto right, right onto left, top onto bottom or bottom onto top, picked at random), after any reframe and tilt, around the middle of the frame, tile, patch or car, so the picture comes out symmetrical, and stays that way while it is on screen. Its strength is the chance, as a percentage, that an appearance is folded. Unlike a flip, which mirrors the whole image, a fold makes a new picture out of half of it.
+_Avoid_: Kaleidoscope, mirror, symmetry
+
 **Appearance**:
-One showing of an image: a new image in a single, a tile or a patch at a switch, a car on the train, a layer for the whole clip. Shade, flip and reframe are picked per appearance.
+One showing of an image: a new image in a single, a tile or a patch at a switch, a car on the train, a layer for the whole clip. Every part of a variation is picked per appearance.
 _Avoid_: Instance, occurrence
 
 **Still**:
-The built-in motion with no breath, shake, pulse, shade, flip or reframe.
+The built-in motion with no breath, shake or pulse.
+
+**Plain**:
+The built-in variation with no shade, flip, reframe, tilt, mono or fold: every appearance shows the image as it is. The default variation.
 
 **Custom**:
-A grade or motion defined by the user in a config file rather than built in. Otherwise the same kind of thing as a built-in one.
+A grade, motion or variation defined by the user in a config file rather than built in. Otherwise the same kind of thing as a built-in one.
 _Avoid_: Custom preset
 
 **Grade**:
@@ -85,7 +104,7 @@ What is prepared for one gig: an ordered list of scenes plus settings for the wh
 _Avoid_: Playlist, show, setlist
 
 **Scene**:
-One entry in a set: a layout with its images, a grade, a motion, the layout's settings and how many bars it plays. What one nltl-animate command describes, plus a length. A scene is not a layout: it *has* one.
+One entry in a set: a layout with its images, a grade, a motion, a variation, the layout's settings and how many bars it plays. What one nltl-animate command describes, plus a length. A scene is not a layout: it *has* one.
 _Avoid_: Cue, clip, look, preset
 
 **Clock**:
@@ -113,4 +132,4 @@ Staying on the current scene until released, instead of moving on when its bars 
 Fading the whole output to the background and back, on demand.
 
 **Intensity**:
-A live control scaling every motion strength at once (100% = as designed). It never changes the grade.
+A live control scaling every motion and variation strength at once (100% = as designed). Flips, monos and folds stay until it reaches 0, where every appearance is plain. It never changes the grade.

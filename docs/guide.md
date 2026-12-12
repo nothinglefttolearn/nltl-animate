@@ -5,8 +5,9 @@ The full description of what nltl-animate can do. For a quick start, see the [RE
 - [Commands](#commands)
 - [Layouts](#layouts): [switching images](#switching-between-images-single-grid-and-patchwork), [single](#single), [grid](#grid), [patchwork](#patchwork), [train](#train), [layers](#layers)
 - [Grades](#grades)
-- [Motions](#motions), [shade](#shade), [flip and reframe](#flip-and-reframe)
-- [Custom grades and motions](#custom-grades-and-motions)
+- [Motions](#motions)
+- [Variations](#variations): [shade](#shade), [flip and reframe](#flip-and-reframe), [tilt](#tilt), [mono and fold](#mono-and-fold)
+- [Custom grades, motions and variations](#custom-grades-motions-and-variations)
 - [Tempo](#tempo)
 - [Silent loops](#silent-loops---no-audio)
 - [Interactive mode](#interactive-mode)
@@ -27,9 +28,10 @@ nltl-animate set <audio> <set.yaml> [flags]             # a Set of scenes, as nl
 nltl-animate                                            # interactive: asks for everything
 nltl-animate grades                                     # list grades and their dial values
 nltl-animate motions                                    # list motions and their dial values
+nltl-animate variations                                 # list variations and their dial values
 ```
 
-`--grade`, `--motion`, `--bpm`, `--preview` and `--seed` work with every layout. `set` takes its grades and motions from the Set file instead (see [Rendering a Set](#rendering-a-set-set)).
+`--grade`, `--motion`, `--variation`, `--bpm`, `--preview` and `--seed` work with every layout. `set` takes its grades, motions and variations from the Set file instead (see [Rendering a Set](#rendering-a-set-set)).
 
 ## Layouts
 
@@ -129,7 +131,7 @@ nltl-animate layers --motion nervous --bg '#243447' demo.wav a.png b.png c.png
 nltl-animate layers --spread 0.3 demo.wav back.jpg middle.png front.png        # closer together
 ```
 
-Three images that complement each other is the usual, but any number works. Images keep the order you give them; `--seed` only picks shades, flips and reframes.
+Three images that complement each other is the usual, but any number works. Images keep the order you give them; `--seed` only deals their variations.
 
 ## Grades
 
@@ -161,7 +163,7 @@ The animated examples in these docs use `vivid`: film grain changes on every fra
 
 ## Motions
 
-A motion is everything that moves in time with the beat. Strengths are percentages of the frame; rates are in beats. The beats run at the track's tempo: `--bpm`, or detected from the audio without it (see [Tempo](#tempo)).
+A motion is everything that moves on screen in time with the beat. Strengths are percentages of the frame; rates are in beats. The beats run at the track's tempo: `--bpm`, or detected from the audio without it (see [Tempo](#tempo)).
 
 | Dial | Range | Meaning |
 |------|-------|---------|
@@ -170,56 +172,95 @@ A motion is everything that moves in time with the beat. Strengths are percentag
 | `shake` | 0 to 10 | how far the frame drifts and jitters, % (at a fixed rate, every 2 beats) |
 | `pulse` | 0 to 100 | how much the brightness swells, % |
 | `pulse_beats` | > 0 | beats per pulse |
-| `shade` | 0 to 50 | how much lighter or darker each image shown can be, % |
-| `flip` | 0 to 100 | the chance that each image shown is mirrored, upside down or both, % |
-| `reframe` | 0 to 200 | how much closer each image shown can be, %: a part of it fills the picture (100 is up to 2x) |
 
-| Motion | breath | breath_beats | shake | pulse | pulse_beats | shade | flip | reframe | |
-|--------|-------:|-------------:|------:|------:|------------:|-----:|-----:|--------:|---|
-| `still` | 0 | — | 0 | 0 | — | 0 | 0 | 0 | No movement at all (suggested for photographs) |
-| `gentle` | 0.5 | 16 | 0.1 | 1 | 8 | 0 | 0 | 0 | Slow, barely-there drift |
-| `steady` | 1 | 8 | 0.2 | 2 | 4 | 0 | 0 | 0 | Noticeable breathing that keeps time (default) |
-| `restless` | 1.5 | 4 | 0.3 | 4 | 2 | 0 | 0 | 0 | Fast, deep breathing and a strong pulse |
-| `drift` | 4 | 32 | 0 | 0 | — | 0 | 0 | 0 | A deep, very slow zoom and nothing else |
-| `nervous` | 0.5 | 8 | 1.5 | 1 | 4 | 0 | 0 | 0 | A strong shake over light breathing |
-| `pound` | 1 | 2 | 0.2 | 12 | 1 | 0 | 0 | 0 | A hard pulse on every beat |
-| `shifting` | 1 | 8 | 0.2 | 2 | 4 | 15 | 0 | 0 | Steady, with every image a little lighter or darker |
-| `scattered` | 1 | 8 | 0.2 | 2 | 4 | 0 | 50 | 60 | Steady, with images often flipped and seen closer up |
+| Motion | breath | breath_beats | shake | pulse | pulse_beats | |
+|--------|-------:|-------------:|------:|------:|------------:|---|
+| `still` | 0 | — | 0 | 0 | — | No movement at all (suggested for photographs) |
+| `gentle` | 0.5 | 16 | 0.1 | 1 | 8 | Slow, barely-there drift |
+| `steady` | 1 | 8 | 0.2 | 2 | 4 | Noticeable breathing that keeps time (default) |
+| `restless` | 1.5 | 4 | 0.3 | 4 | 2 | Fast, deep breathing and a strong pulse |
+| `drift` | 4 | 32 | 0 | 0 | — | A deep, very slow zoom and nothing else |
+| `nervous` | 0.5 | 8 | 1.5 | 1 | 4 | A strong shake over light breathing |
+| `pound` | 1 | 2 | 0.2 | 12 | 1 | A hard pulse on every beat |
 
 The frame is always zoomed in just enough that the breath and shake never show the image's edges.
 
 At 138 BPM with `breath_beats: 8`, the breath completes one cycle every ~3.5 seconds: one slow inhale per 8 beats.
 
+`shifting` and `scattered` used to be motions. They are variations now: `--motion shifting` stops with an error saying to use `--motion steady --variation shifting`.
+
+## Variations
+
+A variation is how every image shown differs from the original, so a few images go a lot further: even a single image looks different at every switch. It is chosen with `--variation`, separately from the grade and the motion, and the default, `plain`, shows every image as it is.
+
+Every image shown gets its own, and keeps it while it is on screen: each switch in single, each tile at each switch in grid (even with `--tiles same` or a single image), each patch at each switch in patchwork, each car of the train for its whole trip, and each layer of layers for the whole clip. A single image with a variation switches like several images do, every beat with `--bpm` or as set by `--hold`/`--hold-beats`.
+
+| Dial | Range | Meaning |
+|------|-------|---------|
+| `shade` | 0 to 50 | how much lighter or darker each image shown can be, % |
+| `flip` | 0 to 100 | the chance that each image shown is mirrored, upside down or both, % |
+| `reframe` | 0 to 200 | how much closer each image shown can be, %: a part of it fills the picture (100 is up to 2x) |
+| `tilt` | 0 to 20 | how far each image shown can be turned, clockwise or anticlockwise, in degrees |
+| `mono` | 0 to 100 | the chance that each image shown is in black and white, % |
+| `fold` | 0 to 100 | the chance that half of each image shown is mirrored onto the other half, % |
+
+| Variation | shade | flip | reframe | tilt | mono | fold | |
+|-----------|------:|-----:|--------:|-----:|-----:|-----:|---|
+| `plain` | 0 | 0 | 0 | 0 | 0 | 0 | Every image as it is (default) |
+| `shifting` | 15 | 0 | 0 | 0 | 0 | 0 | Every image a little lighter or darker |
+| `scattered` | 0 | 50 | 60 | 0 | 0 | 0 | Images often flipped and seen closer up |
+| `askew` | 0 | 0 | 30 | 8 | 0 | 0 | Images turned a little and seen a little closer |
+| `mirrored` | 0 | 30 | 0 | 0 | 0 | 40 | Symmetrical pictures, often flipped |
+| `faded` | 10 | 0 | 0 | 0 | 30 | 0 | Some images in black and white, all a little lighter or darker |
+| `plenty` | 10 | 40 | 60 | 6 | 20 | 20 | A bit of everything, for one or two images |
+
+The parts are dealt rather than rolled. A chance comes out exactly: `flip: 30` flips 3 images in every 10, spread out rather than bunched up (in a silent loop, exactly 30% over the loop). The shade, tilt and reframe each walk their whole range, so an image is never shown almost the same as the one before. Each dial is dealt on its own, so turning one up never changes what the others do. Everything follows `--seed`.
+
 ### Shade
 
-With a shade, every image shown is a little lighter or darker than the original, picked at random: each switch in single, each tile at each switch in grid (even with `--tiles same` or a single image), each patch at each switch in patchwork, each car of the train for its whole trip, and each layer of layers for the whole clip. The image's colors don't change, only its brightness, and it stays that way while the image is on screen. At `shade: 15`, each image is somewhere between 15% darker and 15% lighter. A single image with a shade switches like several images do, every beat with `--bpm` or as set by `--hold`/`--hold-beats`. The shades follow `--seed`.
+With a shade, every image shown is a little lighter or darker than the original. The image's colors don't change, only its brightness. At `shade: 15`, each image is somewhere between 15% darker and 15% lighter.
 
 ```bash
-nltl-animate grid --n 3 --motion shifting --bpm 120 demo.wav cover.png
+nltl-animate grid --n 3 --variation shifting --bpm 120 demo.wav cover.png
 ```
 
 <img src="examples/shade.gif" width="240" alt="A 3×3 grid of the same image, each tile a little lighter or darker, changing on every beat">
 
 ### Flip and reframe
 
-Like the shade, these make every image shown different from the last, so a few images go a lot further. They change the same things the shade does: each switch in single, each tile at each switch in grid, each patch at each switch in patchwork, each car of the train, and each layer of layers. A single image with a flip or reframe switches like several images do.
-
 - **Flip**: the chance that an image shown is mirrored left to right, turned upside down, or both (half way round), each equally likely. At `flip: 100` every image is one of the three; at `flip: 50`, half of them. Text and faces read backwards when mirrored, which can be part of the look.
 - **Reframe**: each image shown is a random part of it, closer up, filling the picture: anywhere from the whole image to `1 + reframe/100` times closer. At `reframe: 100`, up to twice as close. The images are fitted to the frame first, so the closest views are softer.
 
-There are no quarter turns: nltl-live fills screens that aren't square, where a picture turned on its side wouldn't fill the frame. Both follow `--seed`, and each dial picks at random on its own, so turning up one never changes what the others pick.
+There are no quarter turns: nltl-live fills screens that aren't square, where a picture turned on its side wouldn't fill the frame.
 
 ```bash
-nltl-animate grid --n 3 --motion scattered --bpm 120 demo.wav cover.png
+nltl-animate grid --n 3 --variation scattered --bpm 120 demo.wav cover.png
 ```
 
 <img src="examples/scattered.gif" width="240" alt="A 3×3 grid of the same image, each tile showing a different part of it, some mirrored or upside down, changing on every beat">
 
-## Custom grades and motions
+### Tilt
 
-Run `nltl-animate grades` and `nltl-animate motions` (add `--config nltl.yaml` to include yours) to see every dial value.
+Each image shown is turned a little, clockwise or anticlockwise, anywhere up to `tilt` degrees, and enlarged just enough that its corners never show. The enlargement makes strong tilts softer (about 1.5x at 20° on a 16:9 screen, more with a reframe on top), which is why the range stops at 20°.
 
-Copy [`nltl.yaml.example`](../nltl.yaml.example) to `nltl.yaml` and edit the values. Each entry starts from another of the same kind (`extends`, default `muted` for grades and `steady` for motions) and only overrides the dials you list:
+```bash
+nltl-animate --variation askew --bpm 120 demo.wav cover.png
+```
+
+### Mono and fold
+
+- **Mono**: the chance that an image shown is in black and white. The grade still applies over it, so in a colorful grade the black-and-white images stand out.
+- **Fold**: the chance that one half of what is seen is mirrored onto the other half, making a symmetrical picture: left onto right, right onto left, top onto bottom or bottom onto top, each equally likely. The fold is made after any reframe and tilt, around the middle of the picture (the frame, a tile, a patch or a car), so a tilted, folded image comes out as a chevron.
+
+```bash
+nltl-animate grid --n 3 --variation mirrored --bpm 120 demo.wav cover.png
+```
+
+## Custom grades, motions and variations
+
+Run `nltl-animate grades`, `nltl-animate motions` and `nltl-animate variations` (add `--config nltl.yaml` to include yours) to see every dial value.
+
+Copy [`nltl.yaml.example`](../nltl.yaml.example) to `nltl.yaml` and edit the values. Each entry starts from another of the same kind (`extends`, default `muted` for grades, `steady` for motions and `plain` for variations) and only overrides the dials you list:
 
 ```yaml
 grades:
@@ -234,15 +275,21 @@ motions:
     extends: gentle
     breath: 2
     breath_beats: 16
+
+variations:
+  - name: notebook
+    extends: plenty
+    tilt: 10
+    fold: 0
 ```
 
 ```bash
-nltl-animate --config nltl.yaml --grade my-grade --motion slow-breath --bpm 138 demo.wav cover.jpg
+nltl-animate --config nltl.yaml --grade my-grade --motion slow-breath --variation notebook --bpm 138 demo.wav cover.jpg
 ```
 
-The config is checked when it's loaded. Unknown keys (typos), values out of range, duplicate names, and entries without a `name` are all reported together. A grade can only extend a grade, and a motion only a motion.
+The config is checked when it's loaded. Unknown keys (typos), values out of range, duplicate names, and entries without a `name` are all reported together. A grade can only extend a grade, a motion only a motion, and a variation only a variation. A motion that still sets `shade`, `flip` or `reframe` (from before they moved to variations) is refused with a message saying to move them into a variation.
 
-`--grade` and `--motion` look in the config first, then the built-ins, so a custom one can replace a built-in of the same name.
+`--grade`, `--motion` and `--variation` look in the config first, then the built-ins, so a custom one can replace a built-in of the same name.
 
 ## Tempo
 
@@ -261,11 +308,11 @@ Detection is built in (no extra tools beyond ffmpeg) and gives a whole-number BP
 With `--no-audio` there is no audio file: every argument is an image, and the output is a silent clip that loops seamlessly when played on repeat. It works with every layout, saved next to the first image.
 
 - **Several images (single, grid, patchwork):** the clip is one pass through the images. They are shuffled once (by `--seed`) and each is shown once, for `--hold`/`--hold-beats`, so playing it on repeat shows the same sequence over and over, with the loop point falling exactly on an image switch. With `--tiles mixed` (or `--patches mixed`) there is one step per image, and every tile (or patch) also changes image at the loop point.
-- **One image (single, grid, patchwork):** 3 seconds, long enough for the motion's breath and shake to read as movement. With a shade, flip or reframe, it is rounded up to whole switches.
+- **One image (single, grid, patchwork):** 3 seconds, long enough for the motion's breath and shake to read as movement. With a variation, it is rounded up to whole switches.
 - **layers:** 3 seconds, like one image.
 - **train:** as long as it takes one car per image to pass (at least 3 seconds with one image), so the loop is one pass of the shuffled order. The speed is nudged slightly so that is a whole number of frames, and the last frame leads straight back into the first.
 
-Shades, flips and reframes repeat with the loop, so no tile or car changes at the loop point. The motion's breath, shake and pulse are not matched up at the loop point; they are jumpy anyway. With no audio there is nothing to detect a tempo from: `--bpm <number>` sets the tempo of the motion and switching, and without it the motion runs at 120 BPM and images switch every half second. `--bpm auto` needs audio. `--preview` stops at 10 seconds, which cuts long loops short.
+Variations repeat with the loop, so no tile or car changes at the loop point. The motion's breath, shake and pulse are not matched up at the loop point; they are jumpy anyway. With no audio there is nothing to detect a tempo from: `--bpm <number>` sets the tempo of the motion and switching, and without it the motion runs at 120 BPM and images switch every half second. `--bpm auto` needs audio. `--preview` stops at 10 seconds, which cuts long loops short.
 
 ```bash
 nltl-animate --no-audio cover.jpg                                    # 3s loop
@@ -275,15 +322,15 @@ nltl-animate grid --no-audio --n 3 --tiles mixed --hold 10 frames/*.png
 
 ## Interactive mode
 
-Run `nltl-animate` with no arguments in a folder with your audio and images, and a form asks for everything: layout, audio (or a silent loop), images, grid or patchwork settings, grade, motion and BPM. Flags you pass (such as `--grade` or `--config`) fill in the starting values, and custom grades and motions from `--config` are listed alongside the built-ins. As you move through the grade and motion lists, the dial values of the highlighted one are shown below the list.
+Run `nltl-animate` with no arguments in a folder with your audio and images, and a form asks for everything: layout, audio (or a silent loop), images, grid or patchwork settings, grade, motion, variation and BPM. Flags you pass (such as `--grade` or `--config`) fill in the starting values, and custom grades, motions and variations from `--config` are listed alongside the built-ins. As you move through the grade, motion and variation lists, the dial values of the highlighted one are shown below the list.
 
 The last page asks for the output directory, pre-filled from `--output-dir` or `$NLTL_ANIMATE_OUTPUT_DIR` (blank saves next to the input; a directory that doesn't exist is caught right there), and whether to preview first.
 
 With a preview, a short low-quality render is saved as `nltl_animate_preview.mp4` in the output directory and opens in your default player. Then you choose:
 
 - **Render the full clip**: the preview is deleted and the full clip renders with the same settings.
-- **Change grade or motion**: just that page again, then a new preview.
-- **Same settings, new seed**: a new image order and new shades, flips and reframes (offered only when the clip has several images or a shade, flip or reframe).
+- **Change grade, motion or variation**: just that page again, then a new preview.
+- **Same settings, new seed**: a new image order and new variations (offered only when the clip has several images or a variation).
 - **Change something else**: the whole form again, with your current choices filled in.
 - **Quit**: the preview is kept.
 
@@ -326,7 +373,7 @@ Output files are named `nltl_animate_set_<set>_audio_<time>.mp4` (or `_noaudio`,
 
 ## Live visuals (nltl-live)
 
-`nltl-live` is nltl-animate's second program: the same layouts, grades and motions, drawn live and fullscreen on a projector, in time with the music coming from a DJ mixer. It runs on Apple Silicon Macs. [docs/live.md](live.md) has its design.
+`nltl-live` is nltl-animate's second program: the same layouts, grades, motions and variations, drawn live and fullscreen on a projector, in time with the music coming from a DJ mixer. It runs on Apple Silicon Macs. [docs/live.md](live.md) has its design.
 
 ```
 nltl-live edit    [set.yaml]                        # make or change a Set with forms
@@ -340,7 +387,7 @@ nltl-live play    set.yaml [--input NAME] [--display N]   # live
 
 ### Sets
 
-A Set is a YAML file listing scenes, each a layout with its images, a grade and a motion (named as in nltl-animate, custom ones from the same `nltl.yaml`), shown for a number of bars. Scenes change on phrase boundaries (every 16 bars by default) with a crossfade, and a short text (the act's name, say) comes round every so often. [docs/examples/live/gig.yaml](examples/live/gig.yaml) is a commented example using every option. [The Set file](live.md#the-set-file) lists them all with their defaults.
+A Set is a YAML file listing scenes, each a layout with its images, a grade, a motion and a variation (named as in nltl-animate, custom ones from the same `nltl.yaml`; `variation` can be left out for `plain`), shown for a number of bars. Scenes change on phrase boundaries (every 16 bars by default) with a crossfade, and a short text (the act's name, say) comes round every so often. [docs/examples/live/gig.yaml](examples/live/gig.yaml) is a commented example using every option. [The Set file](live.md#the-set-file) lists them all with their defaults.
 
 A scene can be any of nltl-animate's layouts, with its settings under the flags' names (`n` and `tiles` for grid; `n`, `uneven` and `patches` for patchwork; `copies`, `spacing`, `beats`, `offset`, `fov`, `vanish` and `fog` for train). nltl-live doesn't play grid and train yet: `check` and `play` name those scenes and stop, but `still` shows them and [`nltl-animate set`](#rendering-a-set-set) renders them.
 
@@ -364,15 +411,15 @@ nltl-live edit              # set.yaml here; or nltl-live edit other.yaml
 
 The first time, it asks for the tempo range, the text (often the DJ name) and what happens after the last scene. Then it shows the list of scenes:
 
-- **Add scene**: pick its images, then its layout (single, layers or patchwork, the ones nltl-live plays), name, grade, motion and bars. Then come the layout's own settings and, if you want them, the rest (free motion, fit, seed, text, crossfade). A folder gives the scene every image in it, including any you add later. A scene can take images from several folders, or from images next to the Set.
+- **Add scene**: pick its images, then its layout (single, layers or patchwork, the ones nltl-live plays), name, grade, motion, variation and bars. Then come the layout's own settings and, if you want them, the rest (free motion, fit, seed, text, crossfade). A folder gives the scene every image in it, including any you add later. A scene can take images from several folders, or from images next to the Set.
 - **A scene**: change, copy (the copy goes right after it), move up or down, preview or remove it.
-- **Grades & motions**: make, change or remove custom ones. A new one starts from a grade or motion you pick, with its dials, and keeps only what you change. You can also make one from the grade or motion list in the scene form ("New grade…").
+- **Grades, motions & variations**: make, change or remove custom ones. A new one starts from a grade, motion or variation you pick, with its dials, and keeps only what you change. You can also make one from the grade, motion or variation list in the scene form ("New grade…").
 - **Set settings**: every setting of the whole Set.
 - **Save**, and **Quit** (it asks first if there are unsaved changes).
 
-**Preview** renders a few silent bars of the scene (4 bars at the middle of the tempo range, 960×540), drawn just as `play` draws them, and opens them in your video player. It needs ffmpeg. A grade or motion you're working on can be previewed before you keep it.
+**Preview** renders a few silent bars of the scene (4 bars at the middle of the tempo range, 960×540), drawn just as `play` draws them, and opens them in your video player. It needs ffmpeg. A grade, motion or variation you're working on can be previewed before you keep it.
 
-Nothing is written until you save, and a Set that `check` would refuse isn't saved: you're told why. It writes only what differs from the defaults, and keeps your comments and the order of keys in files you've edited by hand. Custom grades and motions go in the config file the Set names. When there's none, the first custom grade or motion creates `nltl.yaml` next to the Set. When that file is outside the gig's folder (shared with other Sets), `edit` says so before you change something there.
+Nothing is written until you save, and a Set that `check` would refuse isn't saved: you're told why. It writes only what differs from the defaults, and keeps your comments and the order of keys in files you've edited by hand. Custom grades, motions and variations go in the config file the Set names. When there's none, the first custom grade or motion creates `nltl.yaml` next to the Set. When that file is outside the gig's folder (shared with other Sets), `edit` says so before you change something there.
 
 Scenes without a `seed` of their own get their place in the Set as their seed. So when a scene moves (by a move, a copy or a removal), `edit` writes down the seed it had, to keep its image order and patchwork cuts.
 
@@ -406,7 +453,7 @@ Keys work in the terminal and in the projector's window alike:
 | H | hold this scene (again to let it go on) |
 | B | blackout, and back |
 | N | show the text now |
-| = / - | intensity up or down |
+| = / - | intensity up or down: every motion and variation strength at once (flips, monos and folds stay until it reaches 0) |
 | ] / [ | double or halve the tempo, when the tracker is off by an octave |
 | T | tap along: 4 taps or more set the tempo |
 | 1 | the beat now is beat one |

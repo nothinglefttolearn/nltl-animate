@@ -12,7 +12,7 @@ When behavior changes, update the guide. Update the README only if a getting-sta
 ## Style
 
 - American English: "color", "center", "normalize", "canceled". It matches CSS and most programming languages.
-- User-facing text (README, `--help`, error messages, descriptions of built-in grades and motions) describes what you see and hear, not ffmpeg parameter names.
+- User-facing text (README, `--help`, error messages, descriptions of built-in grades, motions and variations) describes what you see and hear, not ffmpeg parameter names.
 
 ## Terms
 

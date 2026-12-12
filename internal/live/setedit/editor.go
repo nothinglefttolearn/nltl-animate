@@ -139,7 +139,7 @@ func (e *Editor) Dir() string { return filepath.Dir(e.setPath) }
 // Exists reports whether the Set file was there when it was opened.
 func (e *Editor) Exists() bool { return e.exists }
 
-// ConfigPath is the config file custom grades and motions go in: the one the
+// ConfigPath is the config file custom grades, motions and variations go in: the one the
 // Set names, or the one it will name once there is a custom one ("").
 func (e *Editor) ConfigPath() string { return e.cfgPath }
 
@@ -236,7 +236,7 @@ func (e *Editor) readConfig(p string) (*config.Config, error) {
 	return config.Load(p)
 }
 
-// config is the custom grades and motions as they stand, resolved.
+// config is the custom grades, motions and variations as they stand, resolved.
 func (e *Editor) config() (*config.Config, error) {
 	if e.cfgDoc == nil {
 		return &config.Config{}, nil

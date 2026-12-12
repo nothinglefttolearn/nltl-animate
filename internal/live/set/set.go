@@ -26,6 +26,7 @@ import (
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/beat"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/clock"
 	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 )
 
 // Layouts a scene can have. nltl-live plays single, layers and patchwork
@@ -114,7 +115,7 @@ type Scene struct {
 	Uneven  float64
 	Patches string
 	// Train is a train's track: copies, spacing, beats per passing car,
-	// offset, field of view, vanishing point and fog. Its BG, Variety and
+	// offset, field of view, vanishing point and fog. Its BG, Variation and
 	// Seed are left to whoever draws it.
 	Train layout.TrainOptions
 	// Aspects are a train's images' width / height, in the order of
@@ -123,6 +124,7 @@ type Scene struct {
 	Grade      grade.Grade
 	Motion     motion.Motion
 	FreeMotion motion.Motion
+	Variation  variation.Variation
 	Seed       uint64
 	Fit        string
 	// Text says whether the Set's text may show over this scene, and in
@@ -178,6 +180,7 @@ type sceneFile struct {
 	Grade          string   `yaml:"grade"`
 	Motion         string   `yaml:"motion"`
 	FreeMotion     string   `yaml:"free_motion"`
+	Variation      string   `yaml:"variation"`
 	Seed           *uint64  `yaml:"seed"`
 	Fit            string   `yaml:"fit"`
 	Text           *bool    `yaml:"text"`
@@ -436,6 +439,9 @@ func resolve(f file, path string, loadConfig func(string) (*config.Config, error
 				sceneFail("free_motion: %v", err)
 			}
 		}
+		if sc.Variation, err = findVariation(cfg, orString(sf.Variation, variation.Default)); err != nil {
+			sceneFail("%v", err)
+		}
 
 		sc.TextColor = color.RGBA{}
 		if s.Text != nil {
@@ -548,7 +554,20 @@ func findMotion(cfg *config.Config, name string) (motion.Motion, error) {
 	if m, ok := motion.Get(name); ok {
 		return m, nil
 	}
+	if err := motion.Moved(name); err != nil {
+		return motion.Motion{}, err
+	}
 	return motion.Motion{}, fmt.Errorf("unknown motion %q (built-ins: %s)", name, strings.Join(motion.Names(), ", "))
+}
+
+func findVariation(cfg *config.Config, name string) (variation.Variation, error) {
+	if v, ok := cfg.GetVariation(name); ok {
+		return v, nil
+	}
+	if v, ok := variation.Get(name); ok {
+		return v, nil
+	}
+	return variation.Variation{}, fmt.Errorf("unknown variation %q (built-ins: %s)", name, strings.Join(variation.Names(), ", "))
 }
 
 // Color is an nltl-values color token (art.primary, brand.secondary...),

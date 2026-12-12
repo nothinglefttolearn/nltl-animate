@@ -12,6 +12,7 @@ import (
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/look"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/set"
 	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 )
 
 // Oscillators keep a motion's cycles going: each advances by the beats that
@@ -43,8 +44,7 @@ func (o Oscillators) Turns(phase float64) motion.Turns {
 }
 
 // Blend is the motion weight of the way from a to b: every dial, strengths
-// and periods alike, in proportion. Shade, flip and reframe are per
-// appearance and aren't blended; they come from a.
+// and periods alike, in proportion.
 func Blend(a, b motion.Motion, weight float64) motion.Motion {
 	mix := func(x, y float64) float64 { return x + (y-x)*weight }
 	m := a
@@ -56,15 +56,13 @@ func Blend(a, b motion.Motion, weight float64) motion.Motion {
 	return m
 }
 
-// Scale is m with every strength (breath, shake, pulse, shade and reframe)
-// times k: intensity. The periods, and the chance of a flip, stay as they
-// are. A Player scales each appearance itself (motion.Appearance.Scale).
+// Scale is m with every strength (breath, shake and pulse) times k:
+// intensity. The periods stay as they are. A Player scales each appearance
+// of the variation itself (variation.Appearance.Scale).
 func Scale(m motion.Motion, k float64) motion.Motion {
 	m.Breath *= k
 	m.Shake *= k
 	m.Pulse *= k
-	m.Shade *= k
-	m.Reframe *= k
 	return m
 }
 
@@ -76,10 +74,11 @@ func FreeMotion(m motion.Motion) motion.Motion {
 }
 
 // Layer is one image drawn in a frame: which of the scene's images, where
-// (a reframe draws it larger, and a flip mirrored), how opaque, and its
-// shade (a gain on its brightness, 1 for none). Clip, if not nil, is the
-// only part of the output it may cover: a grid's tile, a train's car, a
-// patch. Part, if not nil, is the part of the image drawn, as fractions of
+// (a reframe draws it larger, a flip mirrored, a tilt turned), how opaque,
+// its shade (a gain on its brightness, 1 for none) and whether it is in
+// black and white. Clip, if not nil, is the only part of the output it may
+// cover: a grid's tile, a train's car, a patch, or half of one of them for
+// a fold. Part, if not nil, is the part of the image drawn, as fractions of
 // it, its edges rounded to the image's pixels (Patch.Rect): a patch's
 // rectangle of its image's sheet (layout.PatchworkSheet). The Quad is then
 // where that part goes.
@@ -88,19 +87,35 @@ type Layer struct {
 	Quad  Quad
 	Alpha float64
 	Gain  float64
+	Mono  bool
 	Clip  *Rect
 	Part  *layout.Patch
 }
 
 // Quad is where an image's corners go, in output pixels: its top-left
-// corner and size, and whether it is mirrored left to right (FlipX) or
-// upside down (FlipY) within that rectangle. The whole image (or its
+// corner and size, whether it is mirrored left to right (FlipX) or upside
+// down (FlipY) within that rectangle, and then how far it is turned (Turn,
+// in radians, clockwise) about (PivotX, PivotY). The whole image (or its
 // Layer.Part) goes there, whatever its size: single and layers fit their
 // images to the output first, grid to a tile, patchwork each part to its
 // patch, and train keeps their shapes.
 type Quad struct {
 	Left, Top, Width, Height float64
 	FlipX, FlipY             bool
+	Turn, PivotX, PivotY     float64
+}
+
+// Placement is q as variation.Placement, for drawing.
+func (q Quad) Placement() variation.Placement {
+	return variation.Placement{
+		Rect:  variation.Rect{Left: q.Left, Top: q.Top, Width: q.Width, Height: q.Height},
+		FlipX: q.FlipX, FlipY: q.FlipY, Turn: q.Turn, PivotX: q.PivotX, PivotY: q.PivotY,
+	}
+}
+
+func quadOf(p variation.Placement) Quad {
+	return Quad{Left: p.Left, Top: p.Top, Width: p.Width, Height: p.Height,
+		FlipX: p.FlipX, FlipY: p.FlipY, Turn: p.Turn, PivotX: p.PivotX, PivotY: p.PivotY}
 }
 
 // Rect is a rectangle of the output, in pixels.
@@ -108,13 +123,43 @@ type Rect struct {
 	Left, Top, Width, Height float64
 }
 
-// Show is q for appearance a of the image: a's view of it, flipped, fills
-// q, and the rest of the image lies outside q. Images in single and layers
-// fill the output, and q always covers it, so nothing outside q is seen;
-// grid and train clip it (Layer.Clip).
-func (q Quad) Show(a motion.Appearance) Quad {
-	l, t, w, h := a.Place(q.Left, q.Top, q.Width, q.Height)
-	return Quad{Left: l, Top: t, Width: w, Height: h, FlipX: q.FlipX != a.FlipX, FlipY: q.FlipY != a.FlipY}
+// intersect is the part of r inside clip (all of r for a nil clip).
+func intersect(r Rect, clip *Rect) Rect {
+	if clip == nil {
+		return r
+	}
+	left, top := max(r.Left, clip.Left), max(r.Top, clip.Top)
+	right := min(r.Left+r.Width, clip.Left+clip.Width)
+	bottom := min(r.Top+r.Height, clip.Top+clip.Height)
+	return Rect{Left: left, Top: top, Width: max(0, right-left), Height: max(0, bottom-top)}
+}
+
+// Show is appearance a of an image filling q (unflipped and unturned), at
+// full opacity: a's view of it, flipped and tilted, covers q, and the rest
+// of the image lies outside q. It is one layer, or two for a fold, each
+// cut off at its half of q. Each is cut off at clip too, if not nil.
+// Images in single and layers fill the output, and q always covers it, so
+// nothing outside q is seen; grid, patchwork and train clip it.
+func Show(image int, a variation.Appearance, q Quad, clip *Rect) []Layer {
+	pieces := a.Pieces(variation.Rect{Left: q.Left, Top: q.Top, Width: q.Width, Height: q.Height})
+	layers := make([]Layer, 0, len(pieces))
+	for _, pc := range pieces {
+		l := Layer{Image: image, Quad: quadOf(pc.Placement), Alpha: 1, Gain: a.Gain, Mono: a.Mono, Clip: clip}
+		if len(pieces) > 1 {
+			c := intersect(Rect(pc.Clip), clip)
+			l.Clip = &c
+		}
+		layers = append(layers, l)
+	}
+	return layers
+}
+
+// withAlpha sets every layer's opacity to alpha.
+func withAlpha(layers []Layer, alpha float64) []Layer {
+	for i := range layers {
+		layers[i].Alpha = alpha
+	}
+	return layers
 }
 
 // Frame is everything drawn for one moment of one scene, bottom layer
@@ -131,12 +176,12 @@ type Frame struct {
 // Player plays one start of a scene, advancing its oscillators with the
 // clock. A scene that comes round again gets a new Player.
 type Player struct {
-	scene   set.Scene
-	osc     Oscillators
-	variety motion.Variety
-	order   *order
-	tiles   *tiles
-	track   *layout.TrainTrack
+	scene set.Scene
+	osc   Oscillators
+	deck  variation.Deck
+	order *order
+	tiles *tiles
+	track *layout.TrainTrack
 	// patches is a patchwork's cuts, worked out for a patchW x patchH
 	// output as the scene's images were (assets.Load).
 	patches        []layout.Patch
@@ -151,9 +196,9 @@ type Player struct {
 // NewPlayer plays sc.
 func NewPlayer(sc set.Scene) *Player {
 	p := &Player{
-		scene:   sc,
-		variety: sc.Motion.Variety(sc.Seed),
-		order:   newOrder(len(sc.Images), sc.Seed),
+		scene: sc,
+		deck:  sc.Variation.Deck(sc.Seed),
+		order: newOrder(len(sc.Images), sc.Seed),
 
 		intensity: 1,
 	}
@@ -166,15 +211,14 @@ func NewPlayer(sc set.Scene) *Player {
 	return p
 }
 
-// SetIntensity scales the motion's strengths from the next Frame on: 1 is
-// as designed, 0 is still.
+// SetIntensity scales the motion's and variation's strengths from the next
+// Frame on: 1 is as designed, 0 is still and plain.
 func (p *Player) SetIntensity(k float64) { p.intensity = max(0, k) }
 
-// layer is appearance i of image at q, at full opacity, scaled by the
-// intensity.
-func (p *Player) layer(image, i int, q Quad) Layer {
-	a := p.variety.At(i, 0).Scale(p.intensity)
-	return Layer{Image: image, Quad: q.Show(a), Alpha: 1, Gain: a.Gain}
+// appear is appearance i of image filling q, at full opacity, scaled by
+// the intensity, and cut off at clip if not nil (see Show).
+func (p *Player) appear(image, i int, q Quad, clip *Rect) []Layer {
+	return Show(image, p.deck.At(i, 0).Scale(p.intensity), q, clip)
 }
 
 // Frame advances the scene to the clock's state and says what to draw on a
@@ -202,7 +246,7 @@ func (p *Player) Frame(s clock.State, w, h int) Frame {
 		n := len(p.scene.Images)
 		for i := range n {
 			pose := m.PoseFromTurns(p.osc.Turns(layout.LayerPhase(i, n, p.scene.Spread)), w, h)
-			f.Layers = append(f.Layers, p.layer(i, i, Place(pose, w, h)))
+			f.Layers = append(f.Layers, p.appear(i, i, Place(pose, w, h), nil)...)
 		}
 	case set.Grid:
 		f.Layers = p.grid(m, turns, s, w, h)
@@ -213,12 +257,10 @@ func (p *Player) Frame(s clock.State, w, h int) Frame {
 	default: // single
 		q := Place(m.PoseFromTurns(turns, w, h), w, h)
 		k, fade := p.step(s)
-		cur := p.layer(p.order.at(k), k, q)
 		if fade < 1 {
-			f.Layers = append(f.Layers, p.layer(p.order.at(k-1), k-1, q))
-			cur.Alpha = fade
+			f.Layers = append(f.Layers, p.appear(p.order.at(k-1), k-1, q, nil)...)
 		}
-		f.Layers = append(f.Layers, cur)
+		f.Layers = append(f.Layers, withAlpha(p.appear(p.order.at(k), k, q, nil), fade)...)
 	}
 	return f
 }
@@ -245,24 +287,20 @@ func (p *Player) grid(m motion.Motion, turns motion.Turns, s clock.State, w, h i
 	tw, th := float64(w)/float64(n), float64(h)/float64(n)
 	pose := m.PoseFromTurns(turns, int(math.Round(tw)), int(math.Round(th)))
 	k, fade := p.step(s)
-	tile := func(k, t int, cell Rect) Layer {
+	tile := func(k, t int, cell Rect) []Layer {
 		image := p.order.at(k)
 		if p.tiles != nil {
 			image = p.tiles.at(k)[t]
 		}
-		l := p.layer(image, k*n*n+t, placeIn(pose, cell))
-		l.Clip = &cell
-		return l
+		return p.appear(image, k*n*n+t, placeIn(pose, cell), &cell)
 	}
 	layers := make([]Layer, 0, 2*n*n)
 	for t := range n * n {
 		cell := Rect{Left: float64(t%n) * tw, Top: float64(t/n) * th, Width: tw, Height: th}
 		if fade < 1 {
-			layers = append(layers, tile(k-1, t, cell))
+			layers = append(layers, tile(k-1, t, cell)...)
 		}
-		cur := tile(k, t, cell)
-		cur.Alpha = fade
-		layers = append(layers, cur)
+		layers = append(layers, withAlpha(tile(k, t, cell), fade)...)
 	}
 	return layers
 }
@@ -279,7 +317,7 @@ func (p *Player) patchwork(m motion.Motion, turns motion.Turns, s clock.State, w
 	}
 	n := len(p.patches)
 	k, fade := p.step(s)
-	patch := func(k, t int) Layer {
+	patch := func(k, t int) []Layer {
 		image := p.order.at(k)
 		if p.tiles != nil {
 			image = p.tiles.at(k)[t]
@@ -290,18 +328,18 @@ func (p *Player) patchwork(m motion.Motion, turns motion.Turns, s clock.State, w
 		r := part.Rect(w, h)
 		cell := Rect{Left: float64(r.Min.X), Top: float64(r.Min.Y), Width: float64(r.Dx()), Height: float64(r.Dy())}
 		pose := m.PoseFromTurns(turns, r.Dx(), r.Dy())
-		l := p.layer(image, k*n+t, placeIn(pose, cell))
-		l.Clip, l.Part = &cell, &part
-		return l
+		ls := p.appear(image, k*n+t, placeIn(pose, cell), &cell)
+		for i := range ls {
+			ls[i].Part = &part
+		}
+		return ls
 	}
 	layers := make([]Layer, 0, 2*n)
 	for t := range n {
 		if fade < 1 {
-			layers = append(layers, patch(k-1, t))
+			layers = append(layers, patch(k-1, t)...)
 		}
-		cur := patch(k, t)
-		cur.Alpha = fade
-		layers = append(layers, cur)
+		layers = append(layers, withAlpha(patch(k, t), fade)...)
 	}
 	return layers
 }
@@ -317,7 +355,7 @@ func (p *Player) train(pose motion.Pose, beats float64, w, h int) []Layer {
 	}
 	if tw != w || th != h { // the first frame, or a new size
 		opts := p.scene.Train
-		opts.Variety, opts.Seed = p.variety, p.scene.Seed // as nltl-animate gives its train
+		opts.Variation, opts.Seed = p.deck, p.scene.Seed // as nltl-animate gives its train
 		track, err := layout.NewTrainTrack(p.scene.Aspects, w, h, opts)
 		if err != nil {
 			return nil // the Set checked the options and images when loading
@@ -330,12 +368,12 @@ func (p *Player) train(pose motion.Pose, beats float64, w, h int) []Layer {
 	for _, c := range p.track.Cars(p.track.Traveled(max(0, beats) / p.scene.Train.Beats)) {
 		clip := Rect{Left: frame.Left + c.Left*sx, Top: frame.Top + c.Top*sy, Width: c.Width * sx, Height: c.Height * sy}
 		a := c.Look.Scale(p.intensity)
-		q := Quad{Left: clip.Left, Top: clip.Top, Width: clip.Width, Height: clip.Height}.Show(a)
-		l := Layer{Image: c.Image, Quad: q, Alpha: c.Alpha, Gain: a.Gain}
-		if a.View != motion.Whole {
-			l.Clip = &clip // a closer view is cut off at the car's edges
+		q := Quad{Left: clip.Left, Top: clip.Top, Width: clip.Width, Height: clip.Height}
+		var cut *Rect
+		if a.Moves() {
+			cut = &clip // a closer, turned or folded view is cut off at the car's edges
 		}
-		layers = append(layers, l)
+		layers = append(layers, withAlpha(Show(c.Image, a, q, cut), c.Alpha)...)
 	}
 	return layers
 }
