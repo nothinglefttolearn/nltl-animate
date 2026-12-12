@@ -112,6 +112,7 @@ Run `nltl-animate` with no arguments, in a folder with your audio and images, an
 `nltl-live` plays the same looks live on a projector, following the music coming from a DJ mixer: Sets of scenes that change on phrases, with keys for the moment. See [the guide's live section](docs/guide.md#live-visuals-nltl-live).
 
 ```bash
+nltl-live edit                            # make a Set with forms, in a folder of image folders
 nltl-live play --audio mix.wav set.yaml   # rehearse against a recording
 nltl-live play set.yaml --input 2i2       # live, from the audio interface, on the projector
 ```

@@ -207,6 +207,13 @@ func Load(path string) (*Set, error) {
 	if err != nil {
 		return nil, err
 	}
+	return Parse(data, path, config.Load)
+}
+
+// Parse is Load for a Set file already read: data is its YAML, path where
+// it is (image and config paths are relative to it), and loadConfig reads
+// the config file it names, given its path.
+func Parse(data []byte, path string, loadConfig func(path string) (*config.Config, error)) (*Set, error) {
 	var f file
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
@@ -217,14 +224,14 @@ func Load(path string) (*Set, error) {
 	if err != nil {
 		return nil, err
 	}
-	s, errs := resolve(f, abs)
+	s, errs := resolve(f, abs, loadConfig)
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("%s:\n  - %s", path, strings.Join(errs, "\n  - "))
 	}
 	return s, nil
 }
 
-func resolve(f file, path string) (*Set, []string) {
+func resolve(f file, path string, loadConfig func(string) (*config.Config, error)) (*Set, []string) {
 	var errs []string
 	fail := func(format string, args ...any) { errs = append(errs, fmt.Sprintf(format, args...)) }
 	dir := filepath.Dir(path)
@@ -246,7 +253,7 @@ func resolve(f file, path string) (*Set, []string) {
 
 	cfg := &config.Config{}
 	if f.Config != "" {
-		c, err := config.Load(rel(f.Config))
+		c, err := loadConfig(rel(f.Config))
 		if err != nil {
 			fail("config: %v", err)
 		} else {

@@ -329,6 +329,7 @@ Output files are named `nltl_animate_set_<set>_audio_<time>.mp4` (or `_noaudio`,
 `nltl-live` is nltl-animate's second program: the same layouts, grades and motions, drawn live and fullscreen on a projector, in time with the music coming from a DJ mixer. It runs on Apple Silicon Macs. [docs/live.md](live.md) has its design.
 
 ```
+nltl-live edit    [set.yaml]                        # make or change a Set with forms
 nltl-live check   set.yaml                          # everything in a Set: files, names, dials, images, font
 nltl-live still   set.yaml --scene NAME --beat N    # one moment of a scene, as a PNG
 nltl-live track   mix.wav                           # how the beat tracker follows a recording
@@ -344,6 +345,36 @@ A Set is a YAML file listing scenes, each a layout with its images, a grade and 
 A scene can be any of nltl-animate's layouts, with its settings under the flags' names (`n` and `tiles` for grid; `n`, `uneven` and `patches` for patchwork; `copies`, `spacing`, `beats`, `offset`, `fov`, `vanish` and `fog` for train). nltl-live doesn't play grid and train yet: `check` and `play` name those scenes and stop, but `still` shows them and [`nltl-animate set`](#rendering-a-set-set) renders them.
 
 Until the beat is found, and whenever it's lost (a breakdown, an ambient intro), the scenes keep moving in *free time*: a loose tempo that drifts around `free_bpm`. Once the tracker is confident, they lock to the beat. Breath, pulse and image switching land on it, and scene changes on phrases.
+
+### Making a Set (`edit`)
+
+`nltl-live edit` makes and changes a Set with forms, so you needn't write the YAML by hand. Make a folder for the gig with a folder of images in it for each kind of picture, then run it there:
+
+```
+my-gig/
+  faces/      a.png b.png c.jpg ...
+  notebook/   1.png 2.png ...
+  poster.png
+```
+
+```bash
+cd my-gig
+nltl-live edit              # set.yaml here; or nltl-live edit other.yaml
+```
+
+The first time, it asks for the tempo range, the text (often the DJ name) and what happens after the last scene. Then it shows the list of scenes:
+
+- **Add scene**: pick its images, then its layout (single, layers or patchwork, the ones nltl-live plays), name, grade, motion and bars. Then come the layout's own settings and, if you want them, the rest (free motion, fit, seed, text, crossfade). A folder gives the scene every image in it, including any you add later. A scene can take images from several folders, or from images next to the Set.
+- **A scene**: change, copy (the copy goes right after it), move up or down, preview or remove it.
+- **Grades & motions**: make, change or remove custom ones. A new one starts from a grade or motion you pick, with its dials, and keeps only what you change. You can also make one from the grade or motion list in the scene form ("New grade…").
+- **Set settings**: every setting of the whole Set.
+- **Save**, and **Quit** (it asks first if there are unsaved changes).
+
+**Preview** renders a few silent bars of the scene (4 bars at the middle of the tempo range, 960×540), drawn just as `play` draws them, and opens them in your video player. It needs ffmpeg. A grade or motion you're working on can be previewed before you keep it.
+
+Nothing is written until you save, and a Set that `check` would refuse isn't saved: you're told why. It writes only what differs from the defaults, and keeps your comments and the order of keys in files you've edited by hand. Custom grades and motions go in the config file the Set names. When there's none, the first custom grade or motion creates `nltl.yaml` next to the Set. When that file is outside the gig's folder (shared with other Sets), `edit` says so before you change something there.
+
+Scenes without a `seed` of their own get their place in the Set as their seed. So when a scene moves (by a move, a copy or a removal), `edit` writes down the seed it had, to keep its image order and patchwork cuts.
 
 ### Rehearsing
 
