@@ -1,5 +1,7 @@
 # Shade lives in motion, though layouts apply it per image
 
+> Superseded in part by [ADR 0008](0008-variation-leaves-motion.md): these dials now belong to a variation, not a motion, and are dealt rather than drawn from separate random streams.
+
 **Shade** makes each appearance of an image a little lighter or darker: each tile in a grid at each switch, each new car on the train. Because it is per image, layouts apply it while building frames, not as a filter over the finished frame like the other motion parts. We still made it a motion dial (`shade` in a motion, plus a built-in `shifting`), because ADR 0001 places everything that follows the beat in motion and everything fixed in the grade. The shades change exactly when the layout shows a new image, which is on the beat. Motion is now "everything that changes in time with the beat, over the whole frame or per image".
 
 It started out as **tint**: a random color cast per appearance, stepping far around the color wheel each time. In use the hue jumping from image to image looked uncontrolled, so before it was released it became a brightness change only, picked at random within the strength. The image's own colors are never touched.
