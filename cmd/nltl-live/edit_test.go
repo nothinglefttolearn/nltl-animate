@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -375,5 +376,41 @@ func TestFormChecks(t *testing.T) {
 	}
 	if validColor("", true) != nil || validColor("", false) == nil || validColor("art.primary", false) != nil || validColor("#12345", false) == nil {
 		t.Error("validColor")
+	}
+}
+
+// A grade list opened on a grade in the middle shows every grade, the ones
+// above it too: a list given a height opens scrolled to its value.
+func TestListsShowEveryOption(t *testing.T) {
+	e, err := setedit.Open(filepath.Join(t.TempDir(), "set.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	choices := e.Choices(setedit.Grades)
+	v := choices[len(choices)/2].Name
+	sel := namedSelect("Grade", "how the picture looks", choices, "New grade…", &v)
+	form := huh.NewForm(huh.NewGroup(sel))
+	form.Init()
+	form.Update(nil)
+	view := form.View()
+	for _, c := range []string{choices[0].Name, choices[len(choices)-1].Name, "New grade…"} {
+		if !strings.Contains(view, c) {
+			t.Errorf("%q isn't shown:\n%s", c, view)
+		}
+	}
+
+	// A list longer than maxList scrolls, and says so.
+	many := make([]setedit.Choice, maxList+5)
+	for i := range many {
+		many[i] = setedit.Choice{Name: fmt.Sprintf("g%02d", i)}
+	}
+	v = "g00"
+	form = huh.NewForm(huh.NewGroup(namedSelect("Grade", "how the picture looks", many, "New grade…", &v)))
+	form.Init()
+	if view := form.View(); strings.Contains(view, "g28") {
+		t.Errorf("a long list should scroll:\n%s", view)
+	}
+	if !strings.Contains(scrolls(maxList+6), "30 options: ↑ ↓ to see them all") || scrolls(maxList) != "" {
+		t.Error("only a list too long to show whole says it scrolls")
 	}
 }

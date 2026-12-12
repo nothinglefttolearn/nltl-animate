@@ -19,8 +19,37 @@ import (
 // huhPrompter asks with huh forms in the terminal.
 type huhPrompter struct{}
 
-// menuHeight keeps a long menu (a big Set's scenes) on screen: it scrolls.
-const menuHeight = 22
+// maxList is the most options a list shows at once. Lists are shown whole
+// up to it, each on a page of its own: a list given a height opens
+// scrolled to its current option, hiding the ones above with nothing to
+// say they're there. Only a longer list scrolls, and says so.
+const maxList = 24
+
+// scrolls is the note for a list of n options: why some are out of sight,
+// or "" when they all show.
+func scrolls(n int) string {
+	if n <= maxList {
+		return ""
+	}
+	return fmt.Sprintf("\n%d options: ↑ ↓ to see them all, / to search", n)
+}
+
+// fit sizes a list of n options under a description of lines lines: all
+// of them, or maxList of them scrolling.
+func fit[T comparable](sel *huh.Select[T], n, lines int) *huh.Select[T] {
+	if n > maxList {
+		return sel.Height(maxList + 1 + lines)
+	}
+	return sel
+}
+
+// lines is how many lines s takes (0 for none).
+func lines(s string) int {
+	if s == "" {
+		return 0
+	}
+	return strings.Count(s, "\n") + 1
+}
 
 func (huhPrompter) Choose(title, description string, options []option) (string, error) {
 	opts := make([]huh.Option[string], len(options))
@@ -28,11 +57,9 @@ func (huhPrompter) Choose(title, description string, options []option) (string, 
 		opts[i] = huh.NewOption(o.label, o.key)
 	}
 	var k string
-	sel := huh.NewSelect[string]().Title(title).Description(description).Options(opts...).Value(&k)
-	if len(options) > menuHeight-4 {
-		sel = sel.Height(menuHeight)
-	}
-	err := huh.NewForm(huh.NewGroup(sel)).Run()
+	desc := description + scrolls(len(options))
+	sel := huh.NewSelect[string]().Title(title).Description(desc).Options(opts...).Value(&k)
+	err := huh.NewForm(huh.NewGroup(fit(sel, len(options), lines(desc)))).Run()
 	return k, err
 }
 
@@ -184,9 +211,7 @@ func (huhPrompter) Scene(f sceneForm) error {
 
 	form := huh.NewForm(
 		huh.NewGroup(
-			huh.NewMultiSelect[string]().Title("Images").
-				Description("space to pick: a folder gives the scene every image in it, now and added later").
-				Options(imgOpts...).Height(min(len(imgOpts)+2, menuHeight)).
+			imagesSelect(imgOpts).
 				Validate(func(v []string) error {
 					if len(v) == 0 {
 						return errors.New("pick at least one")
@@ -210,11 +235,12 @@ func (huhPrompter) Scene(f sceneForm) error {
 					}
 					return nil
 				}).Value(&name),
-			namedSelect("Grade", "how the picture looks", f.grades, "New grade…", &sc.Grade),
-			namedSelect("Motion", "how the picture moves with the beat", f.motions, "New motion…", &sc.Motion),
 			huh.NewInput().Title("Bars").Description("how long it plays, at least; it ends on the next phrase boundary").
 				Validate(validInt(1, 0)).Value(&bars),
 		),
+		// Each list on a page of its own, so it shows whole.
+		huh.NewGroup(namedSelect("Grade", "how the picture looks", f.grades, "New grade…", &sc.Grade)),
+		huh.NewGroup(namedSelect("Motion", "how the picture moves with the beat", f.motions, "New motion…", &sc.Motion)),
 		huh.NewGroup(
 			huh.NewInput().Title("Hold").Description("beats each image shows before the next").Validate(validNum(0, 0, true)).Value(&hold),
 		).WithHideFunc(is(set.Single, set.Patchwork)),
@@ -234,13 +260,13 @@ func (huhPrompter) Scene(f sceneForm) error {
 		huh.NewGroup(
 			huh.NewConfirm().Title("More?").Description("free motion, fit, seed, text and crossfade").Affirmative("Yes").Negative("No, that's it").Value(&more),
 		),
+		huh.NewGroup(freeMotionSelect(f.motions, &sc.FreeMotion)).WithHideFunc(func() bool { return !more }),
 		huh.NewGroup(
-			freeMotionSelect(f.motions, &sc.FreeMotion),
 			huh.NewSelect[string]().Title("Fit").Options(
 				huh.NewOption("cover     cropped to fill the frame", set.Cover),
 				huh.NewOption("contain   all of it, on the Set's background", set.Contain),
 			).Value(&sc.Fit),
-		).WithHideFunc(func() bool { return !more }),
+		).WithHideFunc(func() bool { return !more || sc.Layout == set.Patchwork }),
 		huh.NewGroup(
 			huh.NewInput().Title("Seed").
 				Description("picks the image order (and the patchwork's cuts); blank for its place in the Set").
@@ -300,9 +326,11 @@ func namedSelect(title, what string, choices []setedit.Choice, newLabel string, 
 		sums[l.Name] = l.Summary
 	}
 	opts = append(opts, huh.NewOption(newLabel, newOne))
-	return huh.NewSelect[string]().Title(title).
-		DescriptionFunc(func() string { return what + "\n" + sums[*v] }, v).
-		Options(opts...).Height(min(len(opts)+3, 14)).Value(v)
+	more := scrolls(len(opts))
+	sel := huh.NewSelect[string]().Title(title).
+		DescriptionFunc(func() string { return what + "\n" + sums[*v] + more }, v).
+		Options(opts...).Value(v)
+	return fit(sel, len(opts), 2+lines(more))
 }
 
 // freeMotionSelect is the motion in free time: the scene's own without its
@@ -312,8 +340,19 @@ func freeMotionSelect(choices []setedit.Choice, v *string) *huh.Select[string] {
 	for _, l := range choices {
 		opts = append(opts, huh.NewOption(l.Name, l.Name))
 	}
-	return huh.NewSelect[string]().Title("Free motion").Description("how it moves when the beat is lost").
-		Options(opts...).Height(min(len(opts)+3, 14)).Value(v)
+	desc := "how it moves when the beat is lost" + scrolls(len(opts))
+	sel := huh.NewSelect[string]().Title("Free motion").Description(desc).Options(opts...).Value(v)
+	return fit(sel, len(opts), lines(desc))
+}
+
+// imagesSelect is the list of folders and images a scene can take.
+func imagesSelect(opts []huh.Option[string]) *huh.MultiSelect[string] {
+	desc := "space to pick: a folder gives the scene every image in it, now and added later" + scrolls(len(opts))
+	m := huh.NewMultiSelect[string]().Title("Images").Description(desc).Options(opts...)
+	if len(opts) > maxList {
+		m = m.Height(maxList + 1 + lines(desc))
+	}
+	return m
 }
 
 func (huhPrompter) CustomHead(c *setedit.Custom, bases []setedit.Choice, isNew bool) error {
@@ -331,10 +370,11 @@ func (huhPrompter) CustomHead(c *setedit.Custom, bases []setedit.Choice, isNew b
 	if !isNew {
 		title = fmt.Sprintf("Change %s %q", c.Kind, c.Name)
 	}
-	return huh.NewForm(huh.NewGroup(
-		huh.NewSelect[string]().Title(title+": start from").
-			DescriptionFunc(func() string { return "its dials are where this one's start\n" + sums[c.Extends] }, &c.Extends).
-			Options(opts...).Height(min(len(opts)+3, 14)).Value(&c.Extends),
+	more := scrolls(len(opts))
+	base := huh.NewSelect[string]().Title(title+": start from").
+		DescriptionFunc(func() string { return "its dials are where this one's start\n" + sums[c.Extends] + more }, &c.Extends).
+		Options(opts...).Value(&c.Extends)
+	return huh.NewForm(huh.NewGroup(fit(base, len(opts), 2+lines(more))), huh.NewGroup(
 		huh.NewInput().Title("Name").Validate(func(v string) error {
 			if strings.TrimSpace(v) == "" {
 				return errors.New("a name is required")
