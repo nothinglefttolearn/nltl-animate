@@ -12,6 +12,7 @@ A map of the packages and the rules between them. Design, plan and status are in
 - Only `audioin/coreaudio_darwin.go` calls the system ([ADR 0005](../adr/0005-live-input-without-cgo.md)). Everything else is plain Go, tested on Linux. See [build-and-test.md](build-and-test.md#what-only-a-mac-can-check).
 - The supervisor relies on exit codes: 1 is a mistake in what the player was given (not restarted on the first run), 3 an error once playing, 2 a panic.
 - Drawing never waits for the terminal.
+- A patchwork patch is drawn from its rectangle of the image's sheet (`layout.PatchworkSheet`), on the GPU as a sub-image so it never samples a neighboring patch, and cut off at the patch's edges in whole pixels so patches meet with no gap or overlap. `compose` and `screen` round them the same way.
 
 ## Packages
 
@@ -23,7 +24,7 @@ A map of the packages and the rules between them. Design, plan and status are in
 | `scene` | Turns a clock state into what one scene draws: each motion cycle advanced by beats, blended toward the free motion when the beat is lost. |
 | `look` | The grade as shader numbers, plus the same arithmetic on the CPU. |
 | `screen` | Kage shaders (every platform) and the Ebitengine game (macOS only). |
-| `set` | Loads a Set file and reports every error at once. Takes every layout, but `check` and `play` refuse grid and train for now. |
+| `set` | Loads a Set file and reports every error at once. Takes every layout. `play` handles single, layers and patchwork (`set.Live`); `check` and `play` refuse grid and train for now. |
 | `director` | Decides what's on screen: scenes by bars, changes on phrase boundaries, crossfades, hold, blackout, intensity, text. Waits for a scene's images to load. |
 | `compose` | Turns the director's state into a `Draw` and renders it on the CPU. |
 | `assets` | Decodes and fits images before the music starts, the starting scene first. |

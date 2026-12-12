@@ -21,11 +21,21 @@ A map of the packages and the rules between them. The code has the details. For 
 Every layout takes one or more images. ffmpeg gets one of two inputs:
 
 - **A looped still** (`-loop 1`): `single`, and `grid` with one image and no shade, flip or reframe. `grid` is then a pure filtergraph (move at tile size, split, xstack, pulse and grade).
-- **A raw RGBA frame stream on stdin**, drawn in Go by `internal/layout`. Single with several images and grid `--tiles same` cycle pre-cropped images. Grid `--tiles mixed` composes the grid with a sequence per tile and crops each tile back out to move it. Train projects billboards onto a perspective track. Layers moves each layer in Go (the Go twin of the motion's filter, which nltl-live shares), so only the pulse and grade run in ffmpeg. Frames are drawn in parallel and written in order.
+- **A raw RGBA frame stream on stdin**, drawn in Go by `internal/layout`. Single with several images and grid `--tiles same` cycle pre-cropped images. Grid `--tiles mixed` composes the grid with a sequence per tile and crops each tile back out to move it. Train projects billboards onto a perspective track. Layers moves each layer in Go (the Go twin of the motion's filter, which nltl-live shares), so only the pulse and grade run in ffmpeg. Patchwork is always a frame stream, even with one image. Frames are drawn in parallel and written in order.
+
+### Patchwork
+
+`internal/layout/patchwork.go`, shared with nltl-live.
+
+- **The cuts** (`Patches`) are made in fractions of the frame from the seed, so every output size and shape gets the same patches, rounded alike. They stay put for the whole clip.
+- **The images** are prepared once as sheets (`PatchworkSheet`): one frame-sized image per source image, holding it cover-cropped to every patch. A patch shows an image by drawing its own rectangle of that image's sheet, so memory stays at one frame per image. This is also why a Set refuses `fit` on a patchwork scene.
+- **Switching:** all patches switch together, to the same image (`--patches same`) or each to its own (`mixed`), dealt as grid deals its tiles.
+- **Motion and grade:** each patch moves at its own size, all in sync, and is cut off at its edges. Every patch is a new appearance at every switch. Only the pulse and grade run in ffmpeg.
+- **nltl-live** draws the same cuts and sheets (see [live.md](live.md)). A change to the cuts or the sheets changes both tools.
 
 ## Loops
 
-`--no-audio` makes a silent clip that loops seamlessly: one pass of a shuffled image order, whole image cycles of the train (the speed is nudged to fit), or 3 s for a single image. The motion is not matched up at the loop point.
+`--no-audio` makes a silent clip that loops seamlessly: one pass of a shuffled image order (single, grid, patchwork), whole image cycles of the train (the speed is nudged to fit), or 3 s for a single image. The motion is not matched up at the loop point.
 
 ## Tempo detection
 

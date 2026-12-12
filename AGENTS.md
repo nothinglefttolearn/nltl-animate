@@ -22,7 +22,7 @@ mise run ci      # everything CI runs; run it before pushing
 
 - [docs/agents/writing.md](docs/agents/writing.md): changing the README, the guide, `--help`, error messages or anything else a user reads.
 - [docs/agents/build-and-test.md](docs/agents/build-and-test.md): all the mise tasks, keeping CI in step, integration tests, fake ffmpeg, what only a Mac can check.
-- [docs/agents/architecture.md](docs/agents/architecture.md): how nltl-animate works, from flags to the ffmpeg filtergraph, layouts, loops, tempo detection, the interactive form and `set`.
+- [docs/agents/architecture.md](docs/agents/architecture.md): how nltl-animate works, from flags to the ffmpeg filtergraph, layouts (including patchwork), loops, tempo detection, the interactive form and `set`.
 - [docs/agents/live.md](docs/agents/live.md): how nltl-live's packages fit together. The design and plan are in [docs/live.md](docs/live.md).
 - [docs/agents/domain.md](docs/agents/domain.md): using the glossary and the [ADRs](docs/adr/) when exploring or proposing changes.
 - [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md): GitHub Issues through `gh`, for skills that read or write issues.
