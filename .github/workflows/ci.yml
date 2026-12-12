@@ -13,15 +13,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Whether anything but Markdown changed. The other jobs always run, so the
+  # checks main requires always report, but they skip their steps (and pass
+  # in seconds) when only .md files changed. A job-level `if` or
+  # `paths-ignore` would leave required checks pending, matrix ones too.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # Unknown history (a new branch, a force push): run everything.
+          if ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(git diff --name-only "$(git merge-base "$BASE" "$HEAD_SHA")" "$HEAD_SHA")
+          echo "$files"
+          if echo "$files" | grep -qv '\.md$'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Only Markdown changed: skipping the checks."
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
   ci:
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+        if: needs.changes.outputs.code == 'true'
       - uses: jdx/mise-action@v3
+        if: needs.changes.outputs.code == 'true'
         with:
           cache: true
       - uses: actions/cache@v4
+        if: needs.changes.outputs.code == 'true'
         with:
           path: |
             ~/go/pkg/mod
@@ -33,23 +69,32 @@ jobs:
       # own line and log in the Actions view. Keep this list in sync with the
       # `ci` task's depends in mise.toml.
       - name: Check formatting
+        if: needs.changes.outputs.code == 'true'
         run: mise run fmt:check
       - name: Check go.mod is tidy
+        if: needs.changes.outputs.code == 'true'
         run: mise run tidy:check
       - name: Verify modules
+        if: needs.changes.outputs.code == 'true'
         run: mise run mod:verify
       - name: Lint
+        if: needs.changes.outputs.code == 'true'
         run: mise run lint
       - name: Lint for macOS
+        if: needs.changes.outputs.code == 'true'
         run: mise run lint:darwin
       - name: Test
+        if: needs.changes.outputs.code == 'true'
         run: mise run test
       - name: Scan for vulnerabilities
+        if: needs.changes.outputs.code == 'true'
         run: mise run vuln
       - name: Build
+        if: needs.changes.outputs.code == 'true'
         run: mise run build
 
   integration:
+    needs: changes
     # With a real ffmpeg (Ubuntu's is 6.x; the grid layout needs >= 5.1):
     # renders a short clip of every layout, follows a recording with
     # nltl-live track, and checks nltl-live's look against ffmpeg's filters.
@@ -57,16 +102,21 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+        if: needs.changes.outputs.code == 'true'
       - name: Install ffmpeg
+        if: needs.changes.outputs.code == 'true'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - uses: jdx/mise-action@v3
+        if: needs.changes.outputs.code == 'true'
         with:
           install_args: go
           cache: true
       - name: Integration tests with ffmpeg
+        if: needs.changes.outputs.code == 'true'
         run: mise run test:integration
 
   build:
+    needs: changes
     # Cross-compile check: the tools are used on macOS, so make sure they build
     # there too. nltl-live's window and audio are macOS-only, and Ebitengine
     # needs no cgo there, so this builds them; running them is checked by hand
@@ -81,11 +131,14 @@ jobs:
           - { goos: linux, goarch: arm64 }
     steps:
       - uses: actions/checkout@v5
+        if: needs.changes.outputs.code == 'true'
       - uses: jdx/mise-action@v3
+        if: needs.changes.outputs.code == 'true'
         with:
           install_args: go
           cache: true
       - name: Build for ${{ matrix.goos }}/${{ matrix.goarch }}
+        if: needs.changes.outputs.code == 'true'
         run: go build -trimpath ./cmd/nltl-animate/ ./cmd/nltl-live/
         env:
           GOOS: ${{ matrix.goos }}
