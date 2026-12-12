@@ -45,14 +45,15 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", path, err)
 	}
-	cfg, err := parse(data)
+	cfg, err := Parse(data)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return cfg, nil
 }
 
-func parse(data []byte) (*Config, error) {
+// Parse is Load for a config already read: the YAML itself.
+func Parse(data []byte) (*Config, error) {
 	// Pass 1: strict decode to catch typos (e.g. grian) and type errors.
 	var strict struct {
 		Grades  []gradeEntry  `yaml:"grades"`

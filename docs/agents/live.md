@@ -12,6 +12,7 @@ A map of the packages and the rules between them. Design, plan and status are in
 - Only `audioin/coreaudio_darwin.go` calls the system ([ADR 0005](../adr/0005-live-input-without-cgo.md)). Everything else is plain Go, tested on Linux. See [build-and-test.md](build-and-test.md#what-only-a-mac-can-check).
 - The supervisor relies on exit codes: 1 is a mistake in what the player was given (not restarted on the first run), 3 an error once playing, 2 a panic.
 - Drawing never waits for the terminal.
+- `edit` never re-marshals Go structs over a Set or config file: it changes the node tree, so a new key in the Set format needs adding to `setedit` (its field, order and default) as well as to `set`.
 - A patchwork patch is drawn from its rectangle of the image's sheet (`layout.PatchworkSheet`), on the GPU as a sub-image so it never samples a neighboring patch, and cut off at the patch's edges in whole pixels so patches meet with no gap or overlap. `compose` and `screen` round them the same way.
 
 ## Packages
@@ -36,5 +37,6 @@ A map of the packages and the rules between them. Design, plan and status are in
 | `supervise`, `state` | Restart policy and the saved state that `play --resume` continues from after a crash. |
 | `runlog` | The log on disk (`~/Library/Logs/nltl-live`), including crashes and per-minute frame timing. |
 | `render` | Renders a Set to video frame by frame, for `nltl-animate set`. |
+| `setedit` | What `edit` changes: the Set file and its config as YAML node trees (comments and key order kept, only non-defaults written, unchanged lines restored byte for byte), checked through `set.Parse` before saving, plus image folders as globs and scene previews through `render`. |
 
-In `cmd/nltl-live`, `play_darwin.go` takes its music from either a recording (`--audio`) or a live input, and `supervisor_darwin.go` runs the player as a child process.
+In `cmd/nltl-live`, `edit.go` is the editor's flow, talking to a `prompter` (the huh forms in `edit_form.go`; tests script their own), and `play_darwin.go` takes its music from either a recording (`--audio`) or a live input, and `supervisor_darwin.go` runs the player as a child process.

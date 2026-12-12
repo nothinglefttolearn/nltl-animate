@@ -2,9 +2,9 @@
 // following the music from a DJ mixer. It is being built in milestones (see
 // docs/live.md): it plays a Set live from an audio input, restarting after
 // a crash, or rehearses it against a recording, with live controls
-// (`play`), lists the inputs and displays (`devices`), checks Sets, renders
-// stills and shows how the beat tracker follows a recording (`check`,
-// `still`, `track`).
+// (`play`), makes and changes Sets with forms (`edit`), lists the inputs
+// and displays (`devices`), checks Sets, renders stills and shows how the
+// beat tracker follows a recording (`check`, `still`, `track`).
 package main
 
 import (
@@ -62,11 +62,12 @@ images, a grade and a motion, as in nltl-animate) fullscreen, in time with
 the audio coming from a DJ mixer.
 
 It plays a Set live ("play"), restarting itself after a crash, or
-rehearses it against a recording ("play --audio"). See docs/guide.md, "Live
+rehearses it against a recording ("play --audio"). "edit" makes and
+changes a Set with forms. See docs/guide.md, "Live
 visuals", and docs/live.md for the design.`,
 		Version:       buildVersion(),
 		SilenceErrors: false,
 	}
-	root.AddCommand(checkCmd(), devicesCmd(), playCmd(), stillCmd(), trackCmd())
+	root.AddCommand(checkCmd(), devicesCmd(), editCmd(), playCmd(), stillCmd(), trackCmd())
 	return root
 }
