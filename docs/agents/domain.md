@@ -7,20 +7,6 @@ How the engineering skills should use this repo's domain documentation when expl
 - **`CONTEXT.md`** at the repo root: the glossary.
 - **`docs/adr/`**: read the ADRs that touch the area you're about to work in.
 
-If any of these files don't exist, **proceed silently**. Don't flag their absence, and don't suggest creating them upfront. The `/domain-modeling` skill (reached through `/grill-with-docs` and `/improve-codebase-architecture`) creates them when terms or decisions are actually resolved.
-
-## File structure
-
-```
-/
-├── CONTEXT.md
-├── docs/adr/
-│   ├── 0001-split-presets-into-grade-and-motion.md
-│   └── ...
-├── cmd/
-└── internal/
-```
-
 ## Use the glossary's vocabulary
 
 When your output names a domain concept (in an issue title, a refactor proposal, a hypothesis, a test name), use the term as defined in `CONTEXT.md`. Don't drift to synonyms the glossary lists under _Avoid_. This covers prose and new names; existing code identifiers stay as they are (see [writing.md](writing.md#terms)).
