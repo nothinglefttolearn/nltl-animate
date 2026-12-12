@@ -22,6 +22,7 @@ import (
 	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
 	"github.com/nothinglefttolearn/nltl-animate/internal/outdir"
 	"github.com/nothinglefttolearn/nltl-animate/internal/tempo"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 	"github.com/nothinglefttolearn/nltl-animate/internal/video"
 )
 
@@ -56,20 +57,21 @@ const oneImageLoopSeconds = 3
 // renderOptions is everything needed to render one clip. It is filled from
 // flags, and in interactive mode the TUI overrides the fields it asks about.
 type renderOptions struct {
-	Layout     layoutName
-	AudioPath  string   // empty with NoAudio
-	NoAudio    bool     // silent clip that loops seamlessly (see loopFrames)
-	Overwrite  bool     // replace an existing output file without asking
-	ImagePaths []string // one or more
-	GradeName  string
-	MotionName string
-	BPM        int  // 0 = detect it from the audio (120 with NoAudio or NoBPM)
-	AutoBPM    bool // detect BPM from the audio; BPM is filled in by renderClip
-	NoBPM      bool // --bpm disable: no tempo even with audio, so nothing follows the beat
-	Preview    bool
-	Verbose    bool
-	OutputDir  string // --output-dir; renderClip fills it from outdir.EnvVar when empty
-	ConfigPath string
+	Layout        layoutName
+	AudioPath     string   // empty with NoAudio
+	NoAudio       bool     // silent clip that loops seamlessly (see loopFrames)
+	Overwrite     bool     // replace an existing output file without asking
+	ImagePaths    []string // one or more
+	GradeName     string
+	MotionName    string
+	VariationName string
+	BPM           int  // 0 = detect it from the audio (120 with NoAudio or NoBPM)
+	AutoBPM       bool // detect BPM from the audio; BPM is filled in by renderClip
+	NoBPM         bool // --bpm disable: no tempo even with audio, so nothing follows the beat
+	Preview       bool
+	Verbose       bool
+	OutputDir     string // --output-dir; renderClip fills it from outdir.EnvVar when empty
+	ConfigPath    string
 
 	// OutputFile, when set, replaces the generated output file name (the
 	// interactive preview).
@@ -84,9 +86,9 @@ type renderOptions struct {
 	HoldBeats float64 // beats per image; 0 = default
 	Seed      uint64  // image order and appearances; 0 = pick one at render time
 
-	// Varied names what the motion varies per appearance of an image
+	// Varied names what the variation changes per appearance of an image
 	// ("shade", "shade and flip", ...), "" for nothing; renderClip fills it
-	// in from the motion (see variedParts).
+	// in from the variation (see variedParts).
 	Varied string
 
 	// grid
@@ -102,7 +104,7 @@ type renderOptions struct {
 	Train layout.TrainOptions
 
 	// layers (Layers.BPM and Layers.BG are filled from BPM and BG; the
-	// motion and its variety at render time)
+	// motion and variation at render time)
 	Layers layout.LayersOptions
 
 	// BG is the background color of train and layers.
@@ -111,17 +113,18 @@ type renderOptions struct {
 
 func defaultRenderOptions() renderOptions {
 	return renderOptions{
-		Layout:     layoutSingle,
-		GradeName:  grade.Default,
-		MotionName: motion.Default,
-		GridN:      3,
-		Tiles:      tilesSame,
-		PatchN:     layout.DefaultPatches,
-		Patches:    tilesSame,
-		Uneven:     layout.DefaultUneven,
-		Train:      layout.DefaultTrainOptions(),
-		Layers:     layout.DefaultLayersOptions(),
-		BG:         "#000000",
+		Layout:        layoutSingle,
+		GradeName:     grade.Default,
+		MotionName:    motion.Default,
+		VariationName: variation.Default,
+		GridN:         3,
+		Tiles:         tilesSame,
+		PatchN:        layout.DefaultPatches,
+		Patches:       tilesSame,
+		Uneven:        layout.DefaultUneven,
+		Train:         layout.DefaultTrainOptions(),
+		Layers:        layout.DefaultLayersOptions(),
+		BG:            "#000000",
 	}
 }
 
@@ -166,8 +169,24 @@ func resolveMotion(name string, cfg *config.Config) (motion.Motion, error) {
 	if m, ok := motion.Get(name); ok {
 		return m, nil
 	}
+	if err := motion.Moved(name); err != nil {
+		return motion.Motion{}, fmt.Errorf("%w (--motion %s --variation %s)", err, motion.Default, name)
+	}
 	return motion.Motion{}, fmt.Errorf("unknown motion %q — built-ins: %s%s",
 		name, strings.Join(motion.Names(), ", "), customHint(len(cfg.Motions)))
+}
+
+// resolveVariation looks the name up in the config first, then the
+// built-ins.
+func resolveVariation(name string, cfg *config.Config) (variation.Variation, error) {
+	if v, ok := cfg.GetVariation(name); ok {
+		return v, nil
+	}
+	if v, ok := variation.Get(name); ok {
+		return v, nil
+	}
+	return variation.Variation{}, fmt.Errorf("unknown variation %q — built-ins: %s%s",
+		name, strings.Join(variation.Names(), ", "), customHint(len(cfg.Variations)))
 }
 
 func customHint(custom int) string {
@@ -280,8 +299,8 @@ func (o *renderOptions) switches() bool {
 }
 
 // steps reports whether the clip moves through new appearances every hold:
-// switching images, or a shade, flip or reframe giving even a single image a
-// new appearance on every switch. (Train has its own pace; layers stay put.)
+// switching images, or a variation giving even a single image a new
+// appearance on every switch. (Train has its own pace; layers stay put.)
 func (o *renderOptions) steps() bool {
 	return o.switches() || o.Varied != "" && o.holds()
 }
@@ -293,14 +312,17 @@ func (o *renderOptions) seeded() bool {
 	return len(o.ImagePaths) > 1 && o.Layout != layoutLayers || o.Varied != "" || o.Layout == layoutPatchwork
 }
 
-// variedParts names what m varies per appearance, for the summary: "shade",
-// "flip and reframe", "shade, flip and reframe", or "" for nothing.
-func variedParts(m motion.Motion) string {
+// variedParts names what v changes per appearance, for the summary:
+// "shade", "flip and reframe", "shade, flip and tilt", or "" for nothing.
+func variedParts(v variation.Variation) string {
 	var parts []string
 	for _, p := range []struct {
 		on   bool
 		name string
-	}{{m.Shade > 0, "shade"}, {m.Flip > 0, "flip"}, {m.Reframe > 0, "reframe"}} {
+	}{
+		{v.Shade > 0, "shade"}, {v.Flip > 0, "flip"}, {v.Reframe > 0, "reframe"},
+		{v.Tilt > 0, "tilt"}, {v.Mono > 0, "mono"}, {v.Fold > 0, "fold"},
+	} {
 		if p.on {
 			parts = append(parts, p.name)
 		}
@@ -470,9 +492,11 @@ func (o *renderOptions) loopFrames() int {
 }
 
 // videoInput returns the ffmpeg video input (still image or frame source)
-// and filtergraph for the layout, with the motion and grade over it.
-func (o *renderOptions) videoInput(m motion.Motion, g grade.Grade) (ffmpeg.Options, error) {
+// and filtergraph for the layout, with the motion and grade over it and
+// each appearance of an image varied as v says.
+func (o *renderOptions) videoInput(m motion.Motion, v variation.Variation, g grade.Grade) (ffmpeg.Options, error) {
 	w, h := video.Size, video.Size
+	deck := v.Deck(o.Seed)
 	switch {
 	case o.Layout == layoutGrid && !o.steps():
 		return ffmpeg.Options{ImagePath: o.ImagePaths[0], Filter: layout.GridFilter(m, g, w, h, o.GridN, o.BPM)}, nil
@@ -492,7 +516,7 @@ func (o *renderOptions) videoInput(m motion.Motion, g grade.Grade) (ffmpeg.Optio
 		if err != nil {
 			return ffmpeg.Options{}, err
 		}
-		src.Loop, src.Variety = o.NoAudio, m.Variety(o.Seed)
+		src.Loop, src.Variation = o.NoAudio, deck
 		return ffmpeg.Options{Frames: src, Filter: layout.MosaicFilter(m, g, w, h, o.GridN, o.BPM)}, nil
 
 	case o.Layout == layoutGrid: // same image in every tile, switching together
@@ -517,7 +541,7 @@ func (o *renderOptions) videoInput(m motion.Motion, g grade.Grade) (ffmpeg.Optio
 		if err != nil {
 			return ffmpeg.Options{}, err
 		}
-		src.Loop, src.Variety = o.NoAudio, m.Variety(o.Seed)
+		src.Loop, src.Variation = o.NoAudio, deck
 		return ffmpeg.Options{Frames: src, Filter: layout.Filter(m, g, w, h, o.BPM)}, nil
 
 	case o.Layout == layoutTrain:
@@ -532,7 +556,7 @@ func (o *renderOptions) videoInput(m motion.Motion, g grade.Grade) (ffmpeg.Optio
 			imgs = append(imgs, frames.ToRGBA(img))
 		}
 		train := o.Train
-		train.Variety, train.Seed = m.Variety(o.Seed), o.Seed
+		train.Variation, train.Seed = deck, o.Seed
 		if o.NoAudio {
 			train.LoopFrames = o.loopFrames()
 		}
@@ -556,7 +580,7 @@ func (o *renderOptions) videoInput(m motion.Motion, g grade.Grade) (ffmpeg.Optio
 		if err != nil {
 			return ffmpeg.Options{}, err
 		}
-		src.Loop, src.Motion, src.BPM, src.Variety = o.NoAudio, m, o.BPM, m.Variety(o.Seed)
+		src.Loop, src.Motion, src.BPM, src.Variation = o.NoAudio, m, o.BPM, deck
 		return ffmpeg.Options{Frames: src, Filter: layout.PatchworkFilter(m, g, o.BPM)}, nil
 
 	case o.Layout == layoutLayers:
@@ -565,7 +589,7 @@ func (o *renderOptions) videoInput(m motion.Motion, g grade.Grade) (ffmpeg.Optio
 			return ffmpeg.Options{}, err
 		}
 		layers := o.Layers
-		layers.Motion, layers.BPM, layers.Variety = m, o.BPM, m.Variety(o.Seed)
+		layers.Motion, layers.BPM, layers.Variation = m, o.BPM, deck
 		src, err := layout.NewLayers(imgs, layers)
 		if err != nil {
 			return ffmpeg.Options{}, err
@@ -680,15 +704,15 @@ func (o *renderOptions) holdSummary() string {
 
 // headlessCommand returns the flag-driven invocation equivalent to o. Layout
 // flags are included only when they differ from the defaults; the grade,
-// motion and seed (when the image order or appearances use it) are always included
-// so the clip can be reproduced.
+// motion, variation and seed (when the image order or appearances use it)
+// are always included so the clip can be reproduced.
 func (o *renderOptions) headlessCommand() string {
 	d := defaultRenderOptions()
 	parts := []string{"nltl-animate"}
 	if o.Layout != layoutSingle {
 		parts = append(parts, string(o.Layout))
 	}
-	parts = append(parts, "--grade", o.GradeName, "--motion", o.MotionName)
+	parts = append(parts, "--grade", o.GradeName, "--motion", o.MotionName, "--variation", o.VariationName)
 	switch {
 	case o.BPM > 0:
 		parts = append(parts, "--bpm", strconv.Itoa(o.BPM))
@@ -792,7 +816,11 @@ func renderClip(o *renderOptions, cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	o.Varied = variedParts(m)
+	v, err := resolveVariation(o.VariationName, cfg)
+	if err != nil {
+		return err
+	}
+	o.Varied = variedParts(v)
 	if o.seeded() && o.Seed == 0 {
 		o.Seed = rand.Uint64() | 1 //nolint:gosec // visual randomness; |1 keeps it non-zero
 	}
@@ -805,7 +833,7 @@ func renderClip(o *renderOptions, cfg *config.Config) error {
 		}
 	}
 
-	ff, err := o.videoInput(m, g)
+	ff, err := o.videoInput(m, v, g)
 	if err != nil {
 		return err
 	}
@@ -824,6 +852,7 @@ func renderClip(o *renderOptions, cfg *config.Config) error {
 	}
 	fmt.Println(label("Grade") + valueStyle.Render(g.Name) + labelStyle.Render(" — "+g.Summary()))
 	fmt.Println(label("Motion") + valueStyle.Render(m.Name) + labelStyle.Render(" — "+m.Summary()))
+	fmt.Println(label("Variation") + valueStyle.Render(v.Name) + labelStyle.Render(" — "+v.Summary()))
 	if o.BPM > 0 {
 		bpm := strconv.Itoa(o.BPM)
 		if o.AutoBPM {

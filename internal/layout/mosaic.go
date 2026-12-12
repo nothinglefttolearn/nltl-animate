@@ -7,7 +7,7 @@ import (
 	"math/rand/v2"
 	"slices"
 
-	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 )
 
 // Mosaic is an n x n grid in which every tile shows its own image sequence.
@@ -15,8 +15,8 @@ import (
 // moves to a different image than it showed before, and, when there are at
 // least as many images as tiles, no two tiles show the same image at once.
 // A same mosaic (NewSameMosaic) instead shows one image in every tile at a
-// time, in the order of Sequence. With a variety (shade, flip or reframe),
-// each tile at each switch is a new appearance with its own.
+// time, in the order of Sequence. With a variation, each tile at each
+// switch is a new appearance with its own.
 // It implements ffmpeg.FrameSource; frames are n tiles wide and high, with
 // no gaps (see MosaicFilter for the per-tile motion).
 type Mosaic struct {
@@ -24,9 +24,9 @@ type Mosaic struct {
 	// MosaicLoopSequence and LoopSequence), or with a single image after
 	// the frames asked for. The appearances then repeat with the clip.
 	Loop bool
-	// Variety gives every tile its own shade, flip and reframe at every
+	// Variation deals every tile its own appearance at every
 	// switch.
-	Variety motion.Variety
+	Variation variation.Deck
 
 	n      int
 	tw, th int
@@ -45,7 +45,7 @@ func NewMosaic(imgs []*image.RGBA, n, hold int, seed uint64) (*Mosaic, error) {
 }
 
 // NewSameMosaic is a mosaic with the same image in every tile, switching
-// together. It differs from the plain grid only with a variety, which
+// together. It differs from the plain grid only with a variation, which
 // gives every tile its own appearance.
 func NewSameMosaic(imgs []*image.RGBA, n, hold int, seed uint64) (*Mosaic, error) {
 	if len(imgs) < 1 {
@@ -92,7 +92,7 @@ func (m *Mosaic) WriteFrames(w io.Writer, n int) error {
 	}
 	period := shadePeriod(m.Loop, n, m.hold, nTiles)
 	var tile *image.RGBA
-	if m.Variety.On() {
+	if m.Variation.On() {
 		tile = image.NewRGBA(image.Rect(0, 0, m.tw, m.th))
 	}
 	for i := range n {
@@ -106,14 +106,14 @@ func (m *Mosaic) WriteFrames(w io.Writer, n int) error {
 	return nil
 }
 
-// compose draws each tile's image into frame, row by row. With a variety,
+// compose draws each tile's image into frame, row by row. With a variation,
 // tile t is appearance first+t, made in tile (tile size) first.
 func (m *Mosaic) compose(frame, tile *image.RGBA, tiles []int, first, period int) {
 	rowBytes := 4 * m.tw
 	for t, idx := range tiles {
 		src := m.images[idx]
 		if tile != nil {
-			vary(tile, src, m.Variety.At(first+t, period))
+			vary(tile, src, m.Variation.At(first+t, period))
 			src = tile
 		}
 		x0, y0 := (t%m.n)*m.tw, (t/m.n)*m.th

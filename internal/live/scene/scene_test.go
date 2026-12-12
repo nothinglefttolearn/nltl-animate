@@ -11,6 +11,7 @@ import (
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/clock"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/set"
 	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 )
 
 func get(t *testing.T, name string) motion.Motion {
@@ -99,6 +100,17 @@ func TestPlace(t *testing.T) {
 	}
 }
 
+// varied is sc with the built-in variation called name.
+func varied(t *testing.T, name string, sc set.Scene) set.Scene {
+	t.Helper()
+	v, ok := variation.Get(name)
+	if !ok {
+		t.Fatalf("no variation %s", name)
+	}
+	sc.Variation = v
+	return sc
+}
+
 func single(t *testing.T, motionName string, images int) set.Scene {
 	m := get(t, motionName)
 	g, _ := grade.Get("muted")
@@ -135,10 +147,10 @@ func TestPlayerFollowsTheClock(t *testing.T) {
 }
 
 func TestSingleSwitchesLikeNltlAnimate(t *testing.T) {
-	sc := single(t, "shifting", 5) // shade 15%
+	sc := varied(t, "shifting", single(t, "steady", 5)) // shade 15%
 	// nltl-animate's order, one frame per switch, and its shades.
 	want := layout.Sequence(5, 40, 1, sc.Seed)
-	shader := sc.Motion.Variety(sc.Seed)
+	shader := sc.Variation.Deck(sc.Seed)
 	// The scene starts at beat 10: appearances count from its start.
 	p := NewPlayer(sc)
 	p.Frame(clock.State{Beat: 10}, 1920, 1080)
@@ -148,12 +160,12 @@ func TestSingleSwitchesLikeNltlAnimate(t *testing.T) {
 			t.Fatalf("appearance %d: %d layers", k, len(f.Layers))
 		}
 		l := f.Layers[0]
-		if l.Image != want[k] || l.Gain != shader.Gain(k, 0) || l.Alpha != 1 {
-			t.Fatalf("appearance %d: image %d gain %g, want image %d gain %g", k, l.Image, l.Gain, want[k], shader.Gain(k, 0))
+		if l.Image != want[k] || l.Gain != shader.At(k, 0).Gain || l.Alpha != 1 {
+			t.Fatalf("appearance %d: image %d gain %g, want image %d gain %g", k, l.Image, l.Gain, want[k], shader.At(k, 0).Gain)
 		}
 	}
 	// One image: always it, still a new shade each time.
-	p = NewPlayer(single(t, "shifting", 1))
+	p = NewPlayer(varied(t, "shifting", single(t, "steady", 1)))
 	p.Frame(clock.State{Beat: 0}, 1920, 1080)
 	a := p.Frame(clock.State{Beat: 1}, 1920, 1080).Layers[0]
 	b := p.Frame(clock.State{Beat: 5}, 1920, 1080).Layers[0]
@@ -187,7 +199,7 @@ func TestSingleDissolvesInFreeTime(t *testing.T) {
 }
 
 func TestLayers(t *testing.T) {
-	sc := single(t, "shifting", 3)
+	sc := varied(t, "shifting", single(t, "steady", 3))
 	sc.Layout = set.Layers
 	p := NewPlayer(sc)
 	p.Frame(clock.State{Beat: 0}, 1920, 1080)
@@ -195,12 +207,12 @@ func TestLayers(t *testing.T) {
 	if len(f.Layers) != 3 {
 		t.Fatalf("%d layers", len(f.Layers))
 	}
-	shader := sc.Motion.Variety(sc.Seed)
+	shader := sc.Variation.Deck(sc.Seed)
 	for i, l := range f.Layers {
 		// Each layer is its own image, a third of a cycle behind the last,
 		// with its own shade, as nltl-animate's layers.
 		want := Place(sc.Motion.PoseFromTurns(sc.Motion.TurnsAt(1.3, layout.LayerPhase(i, 3, 1)), 1920, 1080), 1920, 1080)
-		if l.Image != i || l.Gain != shader.Gain(i, 0) || math.Abs(l.Quad.Left-want.Left) > 1e-6 || math.Abs(l.Quad.Width-want.Width) > 1e-6 {
+		if l.Image != i || l.Gain != shader.At(i, 0).Gain || math.Abs(l.Quad.Left-want.Left) > 1e-6 || math.Abs(l.Quad.Width-want.Width) > 1e-6 {
 			t.Errorf("layer %d: %+v, want quad %+v", i, l, want)
 		}
 	}
@@ -227,7 +239,7 @@ func TestTextQuad(t *testing.T) {
 
 func TestIntensity(t *testing.T) {
 	sc := single(t, "nervous", 3)
-	sc.Motion.Shade = 20
+	sc.Variation = variation.Variation{Name: "lighter", Shade: 20}
 	frame := func(k float64) Frame {
 		p := NewPlayer(sc)
 		p.SetIntensity(k)
@@ -261,16 +273,16 @@ func TestIntensity(t *testing.T) {
 // Flips and reframes come from the same appearances as nltl-animate's, and
 // the intensity scales them like the shade.
 func TestSingleFlipsAndReframes(t *testing.T) {
-	sc := single(t, "scattered", 3)
-	v := sc.Motion.Variety(sc.Seed)
+	sc := varied(t, "scattered", single(t, "steady", 3))
+	v := sc.Variation.Deck(sc.Seed)
 	p := NewPlayer(sc)
 	p.Frame(clock.State{Beat: 0}, 1920, 1080)
 	var flipped, closer int
 	for k := range 40 {
 		f := p.Frame(clock.State{Beat: float64(k)*4 + 1}, 1920, 1080)
 		l, a := f.Layers[0], v.At(k, 0)
-		move := Place(get(t, "scattered").PoseFromTurns(p.osc.Turns(0), 1920, 1080), 1920, 1080)
-		if l.Quad != move.Show(a) || l.Gain != a.Gain {
+		move := Place(get(t, "steady").PoseFromTurns(p.osc.Turns(0), 1920, 1080), 1920, 1080)
+		if l.Quad != Show(l.Image, a, move, nil)[0].Quad || l.Gain != a.Gain {
 			t.Fatalf("appearance %d: %+v, want the motion's quad showing %+v", k, l.Quad, a)
 		}
 		// The view fills the motion's quad: the image reaches past it.
@@ -297,15 +309,36 @@ func TestSingleFlipsAndReframes(t *testing.T) {
 	}
 }
 
-func TestQuadShow(t *testing.T) {
+func TestShow(t *testing.T) {
 	q := Quad{Left: 10, Top: 20, Width: 100, Height: 50}
-	if got := q.Show(motion.Plain); got != q {
+	if got := Show(2, variation.Plain, q, nil); len(got) != 1 || got[0].Quad != q || got[0].Image != 2 || got[0].Clip != nil || got[0].Gain != 1 {
 		t.Errorf("plain: %+v", got)
 	}
-	a := motion.Plain
-	a.FlipX, a.View = true, motion.View{W: 0.5, H: 0.5}
-	if got, want := q.Show(a), (Quad{Left: -90, Top: 20, Width: 200, Height: 100, FlipX: true}); got != want {
+	a := variation.Plain
+	a.FlipX, a.View = true, variation.View{W: 0.5, H: 0.5}
+	if got, want := Show(0, a, q, nil)[0].Quad, (Quad{Left: -90, Top: 20, Width: 200, Height: 100, FlipX: true}); got != want {
 		t.Errorf("top-left quarter mirrored: %+v, want %+v", got, want)
+	}
+	// A tilt turns the image about q's middle; mono rides along.
+	a = variation.Plain
+	a.Tilt, a.Mono = 10, true
+	l := Show(0, a, q, nil)[0]
+	if math.Abs(l.Quad.Turn-10*math.Pi/180) > 1e-12 || l.Quad.PivotX != 60 || l.Quad.PivotY != 45 || !l.Mono || l.Quad.Width <= 100 {
+		t.Errorf("tilted: %+v", l)
+	}
+	// A fold is two layers, each cut off at its half of q, within the clip.
+	a = variation.Plain
+	a.Fold = variation.FoldLeft
+	clip := Rect{Left: 0, Top: 25, Width: 200, Height: 30}
+	ls := Show(1, a, q, &clip)
+	if len(ls) != 2 {
+		t.Fatalf("fold: %d layers", len(ls))
+	}
+	if *ls[0].Clip != (Rect{Left: 10, Top: 25, Width: 50, Height: 30}) || *ls[1].Clip != (Rect{Left: 60, Top: 25, Width: 50, Height: 30}) {
+		t.Errorf("fold clips %+v, %+v", *ls[0].Clip, *ls[1].Clip)
+	}
+	if ls[0].Quad.FlipX == ls[1].Quad.FlipX || ls[1].Quad.Left != 10 {
+		t.Errorf("fold quads %+v, %+v: the second should mirror the first about the middle", ls[0].Quad, ls[1].Quad)
 	}
 }
 
@@ -353,18 +386,19 @@ func TestGridTiles(t *testing.T) {
 // its own appearance, as in layout.Mosaic.
 func TestGridImages(t *testing.T) {
 	const n = 2
-	same := NewPlayer(grid(t, "shifting", 4, n, set.Same))
-	mixed := NewPlayer(grid(t, "shifting", 4, n, set.Mixed))
+	same := NewPlayer(varied(t, "shifting", grid(t, "steady", 4, n, set.Same)))
+	mixed := NewPlayer(varied(t, "shifting", grid(t, "steady", 4, n, set.Mixed)))
 	want := layout.MosaicSequence(4, n*n, 6, 7)
 	seq := layout.Sequence(4, 6, 1, 7)
-	v := get(t, "shifting").Variety(7)
+	v, _ := variation.Get("shifting")
+	deck := v.Deck(7)
 	for k := range 6 {
 		st := clock.State{Beat: float64(k)*4 + 0.5}
 		for i, l := range same.Frame(st, 64, 36).Layers {
 			if l.Image != seq[k] {
 				t.Errorf("same, switch %d, tile %d: image %d, want %d", k, i, l.Image, seq[k])
 			}
-			if want := v.At(k*n*n+i, 0).Gain; math.Abs(l.Gain-want) > 1e-12 {
+			if want := deck.At(k*n*n+i, 0).Gain; math.Abs(l.Gain-want) > 1e-12 {
 				t.Errorf("same, switch %d, tile %d: shade %g, want %g", k, i, l.Gain, want)
 			}
 		}
@@ -400,15 +434,15 @@ func TestGridDissolves(t *testing.T) {
 // appearances.
 func TestTrainMatchesNltlAnimate(t *testing.T) {
 	const w, h, bpm = 1920, 1080, 120
-	m := get(t, "scattered")
 	sc := single(t, "still", 3)
-	sc.Layout, sc.Motion, sc.FreeMotion = set.Train, motion.Motion{Name: "still-but-varied", BreathBeats: 8, PulseBeats: 1, Flip: m.Flip, Reframe: m.Reframe, Shade: m.Shade}, motion.Motion{}
+	sc.Layout, sc.Motion, sc.FreeMotion = set.Train, motion.Motion{Name: "still", BreathBeats: 8, PulseBeats: 1}, motion.Motion{}
+	sc.Variation = variation.Variation{Name: "everything", Shade: 15, Flip: 50, Reframe: 60, Tilt: 8, Mono: 30, Fold: 30}
 	sc.Train = layout.DefaultTrainOptions()
 	sc.Train.Beats = 2
 	sc.Aspects = []float64{1, 1.5, 0.75}
 
 	opts := sc.Train
-	opts.Variety, opts.Seed = sc.Motion.Variety(sc.Seed), sc.Seed
+	opts.Variation, opts.Seed = sc.Variation.Deck(sc.Seed), sc.Seed
 	track, err := layout.NewTrainTrack(sc.Aspects, w, h, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -419,54 +453,34 @@ func TestTrainMatchesNltlAnimate(t *testing.T) {
 		sec := float64(frame) / 30
 		f := p.Frame(clock.State{Beat: sec * bpm / 60}, w, h)
 		cars := track.Cars(sec * perSecond * opts.Spacing)
-		if len(f.Layers) != len(cars) || len(cars) == 0 {
-			t.Fatalf("frame %d: %d layers, %d cars", frame, len(f.Layers), len(cars))
+		// Each car as nltl-animate draws it: its appearance filling its
+		// rectangle, cut off there if it moves the picture, a fold in two.
+		var want []Layer
+		for _, c := range cars {
+			car := Rect{Left: c.Left, Top: c.Top, Width: c.Width, Height: c.Height}
+			var cut *Rect
+			if c.Look.Moves() {
+				cut = &car
+			}
+			want = append(want, withAlpha(Show(c.Image, c.Look, Quad{Left: c.Left, Top: c.Top, Width: c.Width, Height: c.Height}, cut), c.Alpha)...)
 		}
-		for i, c := range cars {
+		if len(f.Layers) != len(want) || len(cars) == 0 {
+			t.Fatalf("frame %d: %d layers, want %d for %d cars", frame, len(f.Layers), len(want), len(cars))
+		}
+		near := func(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
+		for i, w := range want {
 			l := f.Layers[i]
-			got := carRect(l)
-			if (l.Clip == nil) != (c.Look.View == motion.Whole) {
-				t.Fatalf("frame %d car %d: clip %v for view %+v: only a closer view is cut off", frame, i, l.Clip, c.Look.View)
+			if (l.Clip == nil) != (w.Clip == nil) || l.Clip != nil && !(near(l.Clip.Left, w.Clip.Left) && near(l.Clip.Width, w.Clip.Width)) {
+				t.Fatalf("frame %d layer %d: clip %v, want %v", frame, i, l.Clip, w.Clip)
 			}
-			if l.Image != c.Image || math.Abs(got.Left-c.Left) > 1e-6 || math.Abs(got.Top-c.Top) > 1e-6 ||
-				math.Abs(got.Width-c.Width) > 1e-6 || math.Abs(l.Alpha-c.Alpha) > 1e-9 || math.Abs(l.Gain-c.Look.Gain) > 1e-12 {
-				t.Fatalf("frame %d car %d: %+v (clip %+v), want %+v", frame, i, l, got, c)
-			}
-			if want := (Quad{Left: c.Left, Top: c.Top, Width: c.Width, Height: c.Height}).Show(c.Look); math.Abs(l.Quad.Width-want.Width) > 1e-6 || l.Quad.FlipX != want.FlipX {
-				t.Fatalf("frame %d car %d: quad %+v, want %+v", frame, i, l.Quad, want)
+			q, wq := l.Quad, w.Quad
+			if l.Image != w.Image || l.Gain != w.Gain || l.Mono != w.Mono || !near(l.Alpha, w.Alpha) ||
+				!near(q.Left, wq.Left) || !near(q.Top, wq.Top) || !near(q.Width, wq.Width) || !near(q.Turn, wq.Turn) ||
+				q.FlipX != wq.FlipX || q.FlipY != wq.FlipY {
+				t.Fatalf("frame %d layer %d: %+v, want %+v", frame, i, l, w)
 			}
 		}
 	}
-}
-
-// The motion moves the whole train, as nltl-animate moves its frame.
-func TestTrainMovesWithTheMotion(t *testing.T) {
-	sc := single(t, "drift", 1)
-	sc.Layout, sc.Train, sc.Aspects = set.Train, layout.DefaultTrainOptions(), []float64{1}
-	still := sc
-	still.Motion, still.FreeMotion = get(t, "still"), get(t, "still")
-	a, b := NewPlayer(sc), NewPlayer(still)
-	a.Frame(clock.State{}, 640, 360)
-	b.Frame(clock.State{}, 640, 360)
-	st := clock.State{Beat: 6}
-	fa, fb := a.Frame(st, 640, 360), b.Frame(st, 640, 360)
-	pose := Place(sc.Motion.PoseFromTurns(a.osc.Turns(0), 640, 360), 640, 360)
-	sx := pose.Width / 640
-	for i := range fa.Layers {
-		ca, cb := carRect(fa.Layers[i]), carRect(fb.Layers[i])
-		if math.Abs(ca.Left-(pose.Left+cb.Left*sx)) > 1e-9 || math.Abs(ca.Width-cb.Width*sx) > 1e-9 {
-			t.Fatalf("car %d: %+v, want %+v moved by %+v", i, ca, cb, pose)
-		}
-	}
-}
-
-// carRect is where a train's car is: its clip, or for the whole image, its
-// quad.
-func carRect(l Layer) Rect {
-	if l.Clip != nil {
-		return *l.Clip
-	}
-	return Rect{Left: l.Quad.Left, Top: l.Quad.Top, Width: l.Quad.Width, Height: l.Quad.Height}
 }
 
 func patchwork(t *testing.T, motionName string, images, n int, patches string) set.Scene {
@@ -514,18 +528,19 @@ func TestPatchworkPatches(t *testing.T) {
 // switch is its own appearance, as in layout.Patchwork.
 func TestPatchworkImages(t *testing.T) {
 	const n = 5
-	same := NewPlayer(patchwork(t, "shifting", 4, n, set.Same))
-	mixed := NewPlayer(patchwork(t, "shifting", 4, n, set.Mixed))
+	same := NewPlayer(varied(t, "shifting", patchwork(t, "steady", 4, n, set.Same)))
+	mixed := NewPlayer(varied(t, "shifting", patchwork(t, "steady", 4, n, set.Mixed)))
 	want := layout.MosaicSequence(4, n, 6, 7)
 	seq := layout.Sequence(4, 6, 1, 7)
-	v := get(t, "shifting").Variety(7)
+	v, _ := variation.Get("shifting")
+	deck := v.Deck(7)
 	for k := range 6 {
 		st := clock.State{Beat: float64(k)*4 + 0.5}
 		for i, l := range same.Frame(st, 64, 36).Layers {
 			if l.Image != seq[k] {
 				t.Errorf("same, switch %d, patch %d: image %d, want %d", k, i, l.Image, seq[k])
 			}
-			if want := v.At(k*n+i, 0).Gain; math.Abs(l.Gain-want) > 1e-12 {
+			if want := deck.At(k*n+i, 0).Gain; math.Abs(l.Gain-want) > 1e-12 {
 				t.Errorf("same, switch %d, patch %d: shade %g, want %g", k, i, l.Gain, want)
 			}
 		}

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 )
 
 func TestPatchesFillTheFrame(t *testing.T) {
@@ -261,7 +262,7 @@ func TestPatchworkMixedKeepsEachPatchToItsOwnImage(t *testing.T) {
 
 func TestPatchworkShadesEachPatch(t *testing.T) {
 	p := newTestPatchwork(t, "steady", false, color.RGBA{R: 128, G: 128, B: 128, A: 255})
-	p.Variety = motion.Motion{Shade: 40}.Variety(3)
+	p.Variation = variation.Variation{Shade: 40}.Deck(3)
 	colors := patchColors(t, p, renderFrames(t, p, 1)[0])
 	differ := false
 	for _, c := range colors {

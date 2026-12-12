@@ -1,6 +1,6 @@
 # Flip and reframe: two more per-appearance motion dials
 
-> Superseded in part by [ADR 0008](0008-variation-leaves-motion.md): these dials now belong to a variation, not a motion, and are dealt rather than drawn from separate random streams.
+> Superseded in part by [ADR 0008](0008-variation-leaves-motion.md): these dials now belong to a variation, not a motion, and are dealt rather than rolled (each dial still on its own stream).
 
 Flip and reframe make each appearance of an image different, so a handful of images, notebook pages say, gives far more variety on screen. **Flip** is the chance that an appearance is mirrored, upside down, or both. **Reframe** shows a random part of the image, up to `1 + reframe/100` times closer, filling the picture. Both are motion dials next to shade, for the reasons in ADR 0002: they change exactly when the layout shows a new image, which is on the beat, and they are per image, not over the whole frame. Each layout applies them where it applies the shade, from one `motion.Variety` that gives each appearance its shade, flip and view together.
 

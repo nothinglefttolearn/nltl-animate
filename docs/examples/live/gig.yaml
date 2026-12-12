@@ -50,7 +50,8 @@ scenes:
     images: [notebook/*.png]
     hold_beats: 16
     grade: mono
-    motion: shifting
+    motion: steady
+    variation: shifting
     text_color: art.primary
     seed: 7
     bars: 16
@@ -62,7 +63,8 @@ scenes:
     images: [notebook/*.png]
     hold_beats: 1
     grade: xerox
-    motion: flicker
+    motion: steady
+    variation: flicker
     text_color: art.canvas
     seed: 3
     crossfade_beats: 0        # a cut
@@ -118,14 +120,15 @@ scenes:
     crossfade_beats: 16
     bars: 16
 
-  # Every layer mirrored, upside down or both, half out of step: the same
-  # cut-outs as faces-restless, but a different stack.
+  # Every layer mirrored, upside down or both, some folded, half out of
+  # step: the same cut-outs as faces-restless, but a different stack.
   - name: mirrored-faces
     layout: layers
     images: [cutouts/*.png]
     spread: 0.5
     grade: muted
-    motion: mirror-hall
+    motion: gentle
+    variation: mirror-hall
     text_color: art.secondary
     seed: 13
     bars: 16
@@ -193,13 +196,15 @@ scenes:
     crossfade_beats: 0
     bars: 16
 
-  # Details of the pages through a loupe, a new one every beat, cut in.
+  # Details of the pages through a loupe, a new one every beat, cut in, with
+  # barely any breath.
   - name: notebook-loupe
     layout: single
     images: [notebook/*.png]
     hold_beats: 1
     grade: xerox
-    motion: loupe
+    motion: gentle
+    variation: loupe
     text: false
     seed: 17
     crossfade_beats: 0
@@ -212,7 +217,8 @@ scenes:
     images: [notebook/*.png]
     hold_beats: 8
     grade: mono
-    motion: scattered
+    motion: steady
+    variation: scattered
     text_color: art.canvas
     seed: 19
     bars: 16

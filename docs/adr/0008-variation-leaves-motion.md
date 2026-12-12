@@ -17,7 +17,7 @@ The default variation is `plain` (every dial at 0). The built-ins are `plain`, `
 ## Consequences
 
 - Configs and Sets with `shade`, `flip` or `reframe` in a motion, or naming the motions `shifting` or `scattered`, fail to load with a message saying how to move them to a variation.
-- Dealing replaces ADR 0006's separate random streams per dial. Clips made before this change do not render the same, even with the same seed.
+- Dealing replaces rolling, though each dial keeps its own stream as in ADR 0006, so turning one up still never changes what the others do. Clips made before this change do not render the same, even with the same seed.
 - A fold applies to what is seen, after reframe and tilt, around the middle of the frame, tile, patch or car. The half is picked at random from four.
 - Tilt enlarges the image to cover the corners (about 1.37x at 15° on a square), on top of any reframe, so strong tilts are softer. Its range is capped near 20° for that reason.
 - nltl-live's intensity scales motion and variation together. Shade, reframe and tilt scale with it; flips, monos and folds stay until it reaches 0, where every appearance is plain.

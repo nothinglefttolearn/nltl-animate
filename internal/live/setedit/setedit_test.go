@@ -661,3 +661,53 @@ func TestExampleSetChangesOneLine(t *testing.T) {
 		t.Errorf("changed lines: %q", changed)
 	}
 }
+
+// A custom variation goes in the config after the motions, a scene names
+// it, and a scene back on plain loses the key.
+func TestCustomVariation(t *testing.T) {
+	dir := gig(t, map[string]string{"set.yaml": handWritten, "nltl.yaml": handConfig})
+	e := open(t, filepath.Join(dir, "set.yaml"))
+	v := e.Values(Variations, "plenty")
+	if len(v) != len(Variations.Dials()) || v[3] != 6 {
+		t.Fatalf("plenty's values: %v", v)
+	}
+	v[3] = 12 // tilt
+	if err := e.AddCustom(Custom{Kind: Variations, Name: "wonky", Extends: "plenty", Values: v}); err != nil {
+		t.Fatal(err)
+	}
+	bad := slices.Clone(v)
+	bad[3] = 90
+	if err := e.AddCustom(Custom{Kind: Variations, Name: "upended", Extends: "plenty", Values: bad}); err == nil || !strings.Contains(err.Error(), "tilt must be") {
+		t.Errorf("a 90° tilt: %v", err)
+	}
+	if c := e.Choices(Variations); c[0].Name != "wonky" || !c[0].Custom || !strings.Contains(c[0].Summary, "12°") {
+		t.Errorf("choices: %+v", c[0])
+	}
+	sc := e.Scene(0)
+	if sc.Variation != "plain" {
+		t.Fatalf("a scene without a variation: %q", sc.Variation)
+	}
+	sc.Variation = "wonky"
+	e.UpdateScene(0, sc)
+	if err := e.RemoveCustom(Variations, "wonky"); err == nil || !strings.Contains(err.Error(), "still used") {
+		t.Errorf("removed while in use: %v", err)
+	}
+	if err := e.Save(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := read(t, filepath.Join(dir, "nltl.yaml"))
+	if !strings.Contains(cfg, "variations:\n  - name: wonky\n    extends: plenty\n    tilt: 12\n") || strings.Index(cfg, "variations:") < strings.Index(cfg, "motions:") {
+		t.Errorf("nltl.yaml:\n%s", cfg)
+	}
+	if got := read(t, filepath.Join(dir, "set.yaml")); !strings.Contains(got, "variation: wonky") {
+		t.Errorf("set.yaml doesn't name the variation:\n%s", got)
+	}
+	sc.Variation = "plain"
+	e.UpdateScene(0, sc)
+	if err := e.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(dir, "set.yaml")); strings.Contains(got, "variation:") {
+		t.Errorf("plain should leave the key out:\n%s", got)
+	}
+}

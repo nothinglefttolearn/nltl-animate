@@ -1,13 +1,15 @@
-# nltl-animate custom grades and motions
-# Usage: nltl-animate --config nltl.yaml --grade my-grade --motion slow-breath audio.wav cover.jpg
+# nltl-animate custom grades, motions and variations
+# Usage: nltl-animate --config nltl.yaml --grade my-grade --motion slow-breath --variation notebook audio.wav cover.jpg
 #
-# A grade is how the picture looks; a motion is how it moves with the beat.
-# They are chosen separately.
+# A grade is how the picture looks; a motion is how it moves with the beat;
+# a variation is how every image shown differs from the original. They are
+# chosen separately.
 #
 # Each entry starts from another of the same kind and only overrides the
-# dials listed. `extends` defaults to "muted" for grades and "steady" for
-# motions; it can name a built-in or a custom one defined earlier in this
-# file. A custom one with a built-in's name replaces the built-in.
+# dials listed. `extends` defaults to "muted" for grades, "steady" for
+# motions and "plain" for variations; it can name a built-in or a custom one
+# defined earlier in this file. A custom one with a built-in's name replaces
+# the built-in.
 #
 # Unknown keys and out-of-range values are rejected when the file is loaded.
 
@@ -37,6 +39,18 @@ motions:
     shake: 0.1         # how far the frame drifts and jitters, % (0 to 10)
     pulse: 1           # how much brightness swells, % (0 to 100)
     pulse_beats: 8     # beats per pulse (> 0)
-    shade: 0           # how much lighter or darker each image shown can be, % (0 to 50)
-    flip: 0            # chance each image shown is mirrored or upside down, % (0 to 100)
-    reframe: 0         # how much closer each image shown can be: a part of it fills the picture, % (0 to 200)
+
+# Each image shown (a switch, a grid tile, a patch, a train car, a layer)
+# gets its own variation, which stays while it is on screen, so a few
+# images give many different pictures. Chances come out exactly (30 flips 3
+# images in every 10), and the shade, tilt and reframe spread over their
+# whole range.
+variations:
+  - name: notebook
+    extends: plain
+    shade: 10          # how much lighter or darker each image shown can be, % (0 to 50)
+    flip: 30           # chance each image shown is mirrored or upside down, % (0 to 100)
+    reframe: 80        # how much closer each image shown can be: a part of it fills the picture, % (0 to 200)
+    tilt: 6            # how far each image shown can be turned either way, degrees (0 to 20)
+    mono: 20           # chance each image shown is in black and white, % (0 to 100)
+    fold: 15           # chance half of each image shown is mirrored onto the other half, % (0 to 100)

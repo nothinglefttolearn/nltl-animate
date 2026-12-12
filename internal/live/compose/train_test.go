@@ -13,6 +13,7 @@ import (
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/scene"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/set"
 	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 	"github.com/nothinglefttolearn/nltl-animate/internal/video"
 )
 
@@ -31,21 +32,26 @@ func pattern(w, h int, tint uint8) *image.RGBA {
 	return img
 }
 
+// everything is a variation with every dial on, so the tools are compared
+// on all of them.
+var everything = variation.Variation{Name: "everything", Shade: 15, Flip: 50, Reframe: 60, Tilt: 8, Mono: 30, Fold: 30}
+
 // A train scene drawn by Render looks like nltl-animate's train at the same
-// moment (with no grade or motion: those are compared elsewhere).
+// moment, every car varied (with no grade or motion: those are compared
+// elsewhere).
 func TestTrainLooksLikeNltlAnimate(t *testing.T) {
 	const w, h, bpm = 320, 180, 120
 	imgs := []*image.RGBA{pattern(120, 80, 40), pattern(60, 90, 200), pattern(100, 100, 120)}
-	scattered, _ := motion.Get("scattered")
-	m := motion.Motion{Name: "varied", BreathBeats: 8, PulseBeats: 1, Shade: scattered.Shade, Flip: scattered.Flip, Reframe: scattered.Reframe}
+	m := motion.Motion{Name: "still", BreathBeats: 8, PulseBeats: 1}
+	v := everything
 
 	opts := layout.DefaultTrainOptions()
 	opts.Copies, opts.Fog = 12, 0.5
 	sc := set.Scene{Name: "cars", Layout: set.Train, Images: []string{"a", "b", "c"}, Motion: m, FreeMotion: m,
-		Grade: grade.Grade{}, Seed: 5, HoldBeats: 4, Train: opts}
+		Variation: v, Grade: grade.Grade{}, Seed: 5, HoldBeats: 4, Train: opts}
 
 	animate := opts
-	animate.BPM, animate.Variety, animate.Seed = bpm, m.Variety(sc.Seed), sc.Seed
+	animate.BPM, animate.Variation, animate.Seed = bpm, v.Deck(sc.Seed), sc.Seed
 	var srcs []image.Image
 	for _, img := range imgs {
 		srcs = append(srcs, img)

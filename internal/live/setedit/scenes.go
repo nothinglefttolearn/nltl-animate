@@ -11,6 +11,7 @@ import (
 	"github.com/nothinglefttolearn/nltl-animate/internal/layout"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/set"
 	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 )
 
 // Layouts are the layouts the editor offers: the ones nltl-live plays.
@@ -24,7 +25,7 @@ var sceneOrder = []string{
 	"name", "layout", "images",
 	"hold_beats", "spread", "n", "tiles", "patches", "uneven",
 	"copies", "spacing", "beats", "offset", "fov", "vanish", "fog",
-	"fit", "grade", "motion", "free_motion", "seed",
+	"fit", "grade", "motion", "free_motion", "variation", "seed",
 	"text", "text_color", "crossfade_beats", "bars",
 }
 
@@ -36,7 +37,10 @@ type Scene struct {
 	Images []string
 	Grade  string
 	Motion string
-	Bars   int
+	// Variation is how each appearance of an image differs; written only
+	// when it isn't the default.
+	Variation string
+	Bars      int
 
 	// HoldBeats is how long single and patchwork show each image.
 	HoldBeats float64
@@ -76,6 +80,7 @@ type sceneYAML struct {
 	Grade          string   `yaml:"grade"`
 	Motion         string   `yaml:"motion"`
 	FreeMotion     string   `yaml:"free_motion"`
+	Variation      string   `yaml:"variation"`
 	Seed           *uint64  `yaml:"seed"`
 	Fit            string   `yaml:"fit"`
 	Text           *bool    `yaml:"text"`
@@ -90,6 +95,7 @@ func (e *Editor) NewScene() Scene {
 		Layout:         set.Single,
 		Grade:          grade.Default,
 		Motion:         motion.Default,
+		Variation:      variation.Default,
 		Bars:           DefaultBars,
 		HoldBeats:      set.DefaultHoldBeats,
 		Spread:         1,
@@ -152,6 +158,7 @@ func (e *Editor) decodeScene(n *yaml.Node, i int) Scene {
 	sc.Uneven = or(f.Uneven, sc.Uneven)
 	sc.PatchesShow = orString(f.Patches, sc.PatchesShow)
 	sc.FreeMotion = f.FreeMotion
+	sc.Variation = orString(f.Variation, variation.Default)
 	if f.Seed != nil {
 		sc.Seed, sc.Pinned = *f.Seed, true
 	}
@@ -208,6 +215,7 @@ func (e *Editor) writeScene(m *yaml.Node, before, after Scene) {
 	field[string]{key: "grade", before: before.Grade, after: after.Grade, always: true, node: str}.apply(m, o)
 	field[string]{key: "motion", before: before.Motion, after: after.Motion, always: true, node: str}.apply(m, o)
 	field[string]{key: "free_motion", before: before.FreeMotion, after: after.FreeMotion, node: str}.apply(m, o)
+	field[string]{key: "variation", before: before.Variation, after: after.Variation, def: d.Variation, node: str}.apply(m, o)
 	switch {
 	case after.Pinned && (!before.Pinned || before.Seed != after.Seed || !mapHas(m, "seed")):
 		mapSet(m, "seed", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.FormatUint(after.Seed, 10)}, o)

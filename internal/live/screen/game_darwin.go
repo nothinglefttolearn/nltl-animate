@@ -10,11 +10,13 @@ import (
 	"sync"
 
 	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/hajimehoshi/ebiten/v2/colorm"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
 
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/assets"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/compose"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/scene"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 )
 
 // ErrQuit is returned by ebiten.RunGame when the window was closed, or by
@@ -298,6 +300,10 @@ func (g *Game) drawScene(bg color.RGBA, sc compose.Scene) {
 		op := g.placedFrom(l.Quad, w, h)
 		c := float32(l.Gain * l.Alpha)
 		op.ColorScale.Scale(c, c, c, float32(l.Alpha))
+		if l.Mono {
+			colorm.DrawImage(dst, img, mono, &colorm.DrawImageOptions{GeoM: op.GeoM, ColorScale: op.ColorScale, Filter: op.Filter})
+			continue
+		}
 		dst.DrawImage(img, op)
 	}
 	look := sc.Frame.Look
@@ -312,8 +318,20 @@ func (g *Game) drawScene(bg color.RGBA, sc compose.Scene) {
 	}
 }
 
-// placed draws an asset (made for aw x ah) at q on the output, mirrored as
-// q says (as compose.drawQuad does).
+// mono is the color matrix for a layer in black and white: every channel
+// becomes the luma (as compose.drawQuad does).
+var mono = func() colorm.ColorM {
+	var m colorm.ColorM
+	for row := range 3 {
+		for col, w := range variation.LumaWeights {
+			m.SetElement(row, col, float64(w))
+		}
+	}
+	return m
+}()
+
+// placed draws an asset (made for aw x ah) at q on the output, mirrored and
+// turned as q says (as compose.drawQuad does).
 func (g *Game) placed(q scene.Quad) *ebiten.DrawImageOptions {
 	return g.placedFrom(q, g.aw, g.ah)
 }
@@ -331,6 +349,11 @@ func (g *Game) placedFrom(q scene.Quad, w, h int) *ebiten.DrawImageOptions {
 	}
 	op.GeoM.Scale(sx, sy)
 	op.GeoM.Translate(tx, ty)
+	if q.Turn != 0 {
+		op.GeoM.Translate(-q.PivotX, -q.PivotY)
+		op.GeoM.Rotate(q.Turn)
+		op.GeoM.Translate(q.PivotX, q.PivotY)
+	}
 	return op
 }
 

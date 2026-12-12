@@ -18,6 +18,7 @@ import (
 	"github.com/nothinglefttolearn/nltl-animate/internal/interactive"
 	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
 	"github.com/nothinglefttolearn/nltl-animate/internal/outdir"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 )
 
 var (
@@ -65,24 +66,27 @@ track and one or more images, moving and switching them in time with the beat.
 With an audio file and an image, renders the image gently moving. With
 several images, switches between them at random (never the same image twice
 in a row), every beat or as set by --hold/--hold-beats. The tempo is
-detected from the audio unless --bpm gives it. With a motion that has a
-shade (e.g. --motion shifting), every image shown is a little lighter or
-darker than the last; with a flip or reframe (e.g. --motion scattered), some
-are mirrored or upside down and each shows a part of the image closer up.
-So even a single image changes on every switch. Every run prints its --seed
-so a clip can be reproduced exactly.
+detected from the audio unless --bpm gives it. With a variation, every
+image shown differs from the original: lighter or darker (--variation
+shifting), mirrored or closer up (scattered), turned a little (askew), in
+black and white (faded), folded into a symmetrical picture (mirrored), or a
+bit of everything (plenty). So even a single image changes on every switch.
+Every run prints its --seed so a clip can be reproduced exactly.
 
 With --no-audio, every argument is an image and the clip is silent and loops
 seamlessly: it lasts one pass through the images (each shown once, in a
 shuffled order that repeats), or 3 seconds with a single image.
 
-Every clip has a layout, a grade and a motion, chosen separately:
-  layout   how the images are arranged: single (this command), or the
-           grid, train and layers subcommands
-  --grade  how the picture looks (color, softness, vignette, grain)
-  --motion how the picture moves with the beat (breath, shake, pulse), and
-           how every image shown differs (shade, flip, reframe)
-Run "nltl-animate grades" and "nltl-animate motions" to see what each does.
+Every clip has a layout, a grade, a motion and a variation, chosen
+separately:
+  layout       how the images are arranged: single (this command), or the
+               grid, patchwork, train and layers subcommands
+  --grade      how the picture looks (color, softness, vignette, grain)
+  --motion     how the picture moves with the beat (breath, shake, pulse)
+  --variation  how every image shown differs from the original (shade,
+               flip, reframe, tilt, mono, fold)
+Run "nltl-animate grades", "nltl-animate motions" and "nltl-animate
+variations" to see what each does.
 
 Every layout takes one or more images. With no arguments, an interactive
 form asks for everything.`,
@@ -114,7 +118,7 @@ form asks for everything.`,
 
 	root.AddCommand(
 		gridCmd(), patchworkCmd(), trainCmd(), layersCmd(), setCmd(),
-		gradesCmd(), motionsCmd(),
+		gradesCmd(), motionsCmd(), variationsCmd(),
 	)
 	return root
 }
@@ -127,19 +131,21 @@ func runInteractive(opts *renderOptions) error {
 	flagDir := opts.OutputDir
 	startDir, _ := outdir.Resolve(flagDir)
 	d := interactive.Defaults{
-		NoAudio:       opts.NoAudio,
-		GradeName:     opts.GradeName,
-		MotionName:    opts.MotionName,
-		BPM:           opts.BPM,
-		AutoBPM:       opts.AutoBPM,
-		NoBPM:         opts.NoBPM,
-		GridN:         opts.GridN,
-		Tiles:         opts.Tiles,
-		PatchN:        opts.PatchN,
-		Patches:       opts.Patches,
-		OutputDir:     startDir,
-		CustomGrades:  cfg.Grades,
-		CustomMotions: cfg.Motions,
+		NoAudio:          opts.NoAudio,
+		GradeName:        opts.GradeName,
+		MotionName:       opts.MotionName,
+		VariationName:    opts.VariationName,
+		BPM:              opts.BPM,
+		AutoBPM:          opts.AutoBPM,
+		NoBPM:            opts.NoBPM,
+		GridN:            opts.GridN,
+		Tiles:            opts.Tiles,
+		PatchN:           opts.PatchN,
+		Patches:          opts.Patches,
+		OutputDir:        startDir,
+		CustomGrades:     cfg.Grades,
+		CustomMotions:    cfg.Motions,
+		CustomVariations: cfg.Variations,
 	}
 	choices, err := askAll(d)
 	if err != nil {
@@ -150,7 +156,7 @@ func runInteractive(opts *renderOptions) error {
 		opts.AudioPath = choices.AudioPath
 		opts.NoAudio = choices.AudioPath == ""
 		opts.ImagePaths = choices.ImagePaths
-		opts.GradeName, opts.MotionName = choices.GradeName, choices.MotionName
+		opts.GradeName, opts.MotionName, opts.VariationName = choices.GradeName, choices.MotionName, choices.VariationName
 		opts.BPM, opts.AutoBPM, opts.NoBPM = choices.BPM, choices.AutoBPM, choices.NoBPM
 		opts.GridN = choices.GridN
 		opts.Tiles = choices.Tiles
@@ -199,7 +205,7 @@ func runInteractive(opts *renderOptions) error {
 			if err := askLook(d, choices); err != nil {
 				return err
 			}
-			opts.GradeName, opts.MotionName = choices.GradeName, choices.MotionName
+			opts.GradeName, opts.MotionName, opts.VariationName = choices.GradeName, choices.MotionName, choices.VariationName
 		case interactive.NextReseed:
 			opts.Seed = 0 // renderClip picks a new one
 		case interactive.NextEverything:
@@ -297,7 +303,7 @@ leaves the image untouched:
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&configPath, "config", "c", "", "YAML config file with custom grades and motions")
+	cmd.Flags().StringVarP(&configPath, "config", "c", "", "YAML config file with custom grades, motions and variations")
 	return cmd
 }
 
@@ -312,11 +318,8 @@ frame, rates are in beats (at the track's detected tempo without --bpm, or
   breath  how far the frame zooms in and out, once every breath_beats
   shake   how far the frame drifts and jitters
   pulse   how much the brightness swells, once every pulse_beats
-  shade   how much lighter or darker each image shown (each switch, grid
-          tile or train car) can be, picked at random
-  flip    the chance that an image shown is mirrored, upside down or both
-  reframe how much closer each image shown can be: a part of it, picked at
-          random, fills the picture (100 is up to 2x closer)`,
+How each image shown differs from the original is its variation: see
+"nltl-animate variations".`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true
@@ -336,11 +339,54 @@ frame, rates are in beats (at the track's detected tempo without --bpm, or
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&configPath, "config", "c", "", "YAML config file with custom grades and motions")
+	cmd.Flags().StringVarP(&configPath, "config", "c", "", "YAML config file with custom grades, motions and variations")
 	return cmd
 }
 
-// listRow is one grade or motion in a listing.
+func variationsCmd() *cobra.Command {
+	var configPath string
+	cmd := &cobra.Command{
+		Use:   "variations",
+		Short: "List the variations (how every image shown differs from the original) and their dial values",
+		Long: `Lists every variation with its dial values. Each image shown (each switch,
+grid tile, patch, train car or layer) gets its own, which stays while it is
+on screen, so a few images give many different pictures:
+  shade   how much lighter or darker an image shown can be
+  flip    the chance that it is mirrored, upside down or both
+  reframe how much closer it can be: a part of it fills the picture (100 is
+          up to 2x closer)
+  tilt    how far it can be turned either way, in degrees; it is enlarged
+          so its corners never show
+  mono    the chance that it is in black and white
+  fold    the chance that half of it is mirrored onto the other half,
+          making a symmetrical picture
+Chances come out exactly (30 flips 3 images in every 10) and the shade,
+tilt and reframe spread over their whole range, so neighbors rarely look
+alike.`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cmd.SilenceUsage = true
+			cfg, err := loadConfig(configPath)
+			if err != nil {
+				return err
+			}
+			var rows []listRow
+			for _, v := range cfg.Variations {
+				rows = append(rows, listRow{v.Name, v.Description, v.Summary(), true})
+			}
+			for _, name := range variation.Names() {
+				v, _ := variation.Get(name)
+				rows = append(rows, listRow{name, v.Description, v.Summary(), false})
+			}
+			printList("Variations", variation.Default, rows)
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&configPath, "config", "c", "", "YAML config file with custom grades, motions and variations")
+	return cmd
+}
+
+// listRow is one grade, motion or variation in a listing.
 type listRow struct {
 	name, description, summary string
 	custom                     bool

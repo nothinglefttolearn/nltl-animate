@@ -1,15 +1,13 @@
-// Package motion is the part of a clip's treatment that follows the beat:
-// breath (zoom in and out), shake (drift and jitter), pulse (brightness
-// swell), and per appearance of an image its shade (lighter or darker), flip
-// (mirrored or upside down) and reframe (a closer view of one part). See
-// CONTEXT.md, docs/adr/0002-shade-lives-in-motion.md and
-// docs/adr/0006-flip-and-reframe.md.
+// Package motion is the part of a clip's treatment that moves while on
+// screen in time with the beat: breath (zoom in and out), shake (drift and
+// jitter) and pulse (brightness swell). What is fixed for each appearance of
+// an image is its variation (internal/variation). See CONTEXT.md and
+// docs/adr/0008-variation-leaves-motion.md.
 package motion
 
 import (
 	"fmt"
 	"math"
-	"math/rand/v2"
 	"sort"
 	"strings"
 
@@ -28,7 +26,7 @@ const shakeBeats = 2.0
 // so the two never line up into a repeating loop.
 const shakeYRatio = 0.9
 
-// Motion is a named set of the eight motion dials. Strengths are percentages
+// Motion is a named set of the five motion dials. Strengths are percentages
 // of what you see; rates are in beats.
 type Motion struct {
 	Name        string  `yaml:"name"`
@@ -38,9 +36,6 @@ type Motion struct {
 	Shake       float64 `yaml:"shake"`        // drift and jitter, % of the frame
 	Pulse       float64 `yaml:"pulse"`        // brightness swell, %
 	PulseBeats  float64 `yaml:"pulse_beats"`  // beats per pulse
-	Shade       float64 `yaml:"shade"`        // lighter or darker per appearance of an image, %
-	Flip        float64 `yaml:"flip"`         // chance an appearance is mirrored or upside down, %
-	Reframe     float64 `yaml:"reframe"`      // closest view of one part per appearance, % closer
 }
 
 // Default is the motion used when none is chosen.
@@ -75,14 +70,6 @@ var BuiltIn = map[string]Motion{
 		Name: "pound", Description: "A hard pulse on every beat",
 		Breath: 1, BreathBeats: 2, Shake: 0.2, Pulse: 12, PulseBeats: 1,
 	},
-	"shifting": {
-		Name: "shifting", Description: "Steady, with every image a little lighter or darker",
-		Breath: 1, BreathBeats: 8, Shake: 0.2, Pulse: 2, PulseBeats: 4, Shade: 15,
-	},
-	"scattered": {
-		Name: "scattered", Description: "Steady, with images often flipped and seen closer up",
-		Breath: 1, BreathBeats: 8, Shake: 0.2, Pulse: 2, PulseBeats: 4, Flip: 50, Reframe: 60,
-	},
 }
 
 func Get(name string) (Motion, bool) {
@@ -101,22 +88,13 @@ func Names() []string {
 
 // Summary states the dial values in plain words.
 func (m Motion) Summary() string {
-	if m.Breath == 0 && m.Shake == 0 && m.Pulse == 0 && !m.Varies() {
-		return "no breath, shake, pulse or shade"
+	if m.Breath == 0 && m.Shake == 0 && m.Pulse == 0 {
+		return "no breath, shake or pulse"
 	}
 	parts := []string{
 		fmt.Sprintf("%g%% breath every %g beats", m.Breath, m.BreathBeats),
 		fmt.Sprintf("%g%% shake", m.Shake),
 		fmt.Sprintf("%g%% pulse every %g beats", m.Pulse, m.PulseBeats),
-	}
-	if m.Shade > 0 {
-		parts = append(parts, fmt.Sprintf("%g%% shade", m.Shade))
-	}
-	if m.Flip > 0 {
-		parts = append(parts, fmt.Sprintf("%g%% of images flipped", m.Flip))
-	}
-	if m.Reframe > 0 {
-		parts = append(parts, fmt.Sprintf("a part of each image up to %gx closer", 1+m.Reframe/100))
 	}
 	return strings.Join(parts, ", ")
 }
@@ -135,9 +113,6 @@ func (m Motion) Validate() error {
 	check(m.Shake >= 0 && m.Shake <= 10, "shake must be between 0 and 10, got %g", m.Shake)
 	check(m.Pulse >= 0 && m.Pulse <= 100, "pulse must be between 0 and 100, got %g", m.Pulse)
 	check(m.PulseBeats > 0, "pulse_beats must be > 0, got %g", m.PulseBeats)
-	check(m.Shade >= 0 && m.Shade <= 50, "shade must be between 0 and 50, got %g", m.Shade)
-	check(m.Flip >= 0 && m.Flip <= 100, "flip must be between 0 and 100, got %g", m.Flip)
-	check(m.Reframe >= 0 && m.Reframe <= MaxReframe, "reframe must be between 0 and %d, got %g", MaxReframe, m.Reframe)
 	if len(problems) == 0 {
 		return nil
 	}
@@ -268,148 +243,32 @@ func (m Motion) PulseExpr(bpm int) string {
 	return fmt.Sprintf("%.4f*sin(2*PI*t/%.4f)", m.Pulse/100, periodSeconds)
 }
 
-// MaxReframe is the largest reframe: a part of the image 3x closer. Further
-// in, the picture is too soft, as images are fitted to the frame first.
-const MaxReframe = 200
+// becameVariations are the built-in motions that only added a shade, flip
+// or reframe to steady. Those dials now belong to a variation, so these are
+// variations of the same names instead.
+var becameVariations = map[string]bool{"shifting": true, "scattered": true}
 
-// Varies reports whether each appearance of an image can look different:
-// a shade, flip or reframe. Layouts that would otherwise show one still
-// image then show a new appearance on every switch.
-func (m Motion) Varies() bool { return m.Shade > 0 || m.Flip > 0 || m.Reframe > 0 }
-
-// Variety gives each appearance of an image its shade, flip and reframe
-// (see Motion.Variety). The zero Variety changes nothing.
-type Variety struct {
-	shade   float64 // largest brightness change, as a fraction
-	flip    float64 // chance of a flip, as a fraction
-	reframe float64 // largest extra magnification, as a fraction
-	seed    uint64
+// Moved is the error for name if it is a motion that became a variation
+// (see docs/adr/0008-variation-leaves-motion.md), saying what to use
+// instead; nil otherwise.
+func Moved(name string) error {
+	if !becameVariations[name] {
+		return nil
+	}
+	return fmt.Errorf("motion %q is now a variation: use motion %q with variation %q", name, Default, name)
 }
 
-// Variety returns the appearances for this motion's shade, flip and reframe
-// dials. The seed picks them.
-func (m Motion) Variety(seed uint64) Variety {
-	return Variety{shade: m.Shade / 100, flip: m.Flip / 100, reframe: m.Reframe / 100, seed: seed}
+// MovedDials are the dials that left motion for variation.
+var MovedDials = []string{"shade", "flip", "reframe"}
+
+// MovedDialsError is the error for a custom motion that still sets any of
+// MovedDials, saying where they go now.
+func MovedDialsError(name string, dials []string) error {
+	verb, them := "belong", "them"
+	if len(dials) == 1 {
+		verb, them = "belongs", "it"
+	}
+	return fmt.Errorf("motion %q: %s now %s to a variation, not a motion: "+
+		"move %s into a variation under \"variations:\" and choose it on the scene (variation:) or with --variation",
+		name, strings.Join(dials, ", "), verb, them)
 }
-
-// On reports whether the appearances change anything.
-func (v Variety) On() bool { return v.shade > 0 || v.flip > 0 || v.reframe > 0 }
-
-// Appearance is how one appearance of an image is shown.
-type Appearance struct {
-	// Gain is the shade: a brightness gain, 1 for none.
-	Gain float64
-	// FlipX mirrors the picture left to right, FlipY turns it upside down;
-	// both together turn it half way round.
-	FlipX, FlipY bool
-	// View is the part of the image that fills the picture, before any
-	// flip.
-	View View
-}
-
-// View is a part of an image, as fractions of its width and height: its
-// top-left corner and size. Whole is all of it.
-type View struct {
-	X, Y, W, H float64
-}
-
-// Whole is the whole image.
-var Whole = View{W: 1, H: 1}
-
-// Plain is an appearance that changes nothing.
-var Plain = Appearance{Gain: 1, View: Whole}
-
-// IsPlain reports whether a changes nothing.
-func (a Appearance) IsPlain() bool { return a == Plain }
-
-// At is appearance i (any integer): the same for the same seed and i. Each
-// dial draws from its own random stream, so turning one up never changes
-// what the others pick.
-//
-// For a clip that loops after period appearances, pass period so appearance
-// i+period looks the same as appearance i. With period 0 they never repeat.
-func (v Variety) At(i, period int) Appearance {
-	a := Plain
-	if period > 0 {
-		i = posMod(i, period)
-	}
-	a.Gain = v.Gain(i, 0)
-	if v.flip > 0 {
-		r := v.rng(i, 0x666c6970)
-		if r.Float64() < v.flip {
-			switch r.IntN(3) {
-			case 0:
-				a.FlipX = true
-			case 1:
-				a.FlipY = true
-			default:
-				a.FlipX, a.FlipY = true, true
-			}
-		}
-	}
-	if v.reframe > 0 {
-		r := v.rng(i, 0x7265667261)
-		side := 1 / (1 + v.reframe*r.Float64())
-		a.View = View{X: (1 - side) * r.Float64(), Y: (1 - side) * r.Float64(), W: side, H: side}
-	}
-	return a
-}
-
-// Gain is the brightness gain for appearance i (any integer): a random
-// value between 1-shade and 1+shade, the same for the same seed and i. 1
-// leaves the image untouched. period is as for At.
-func (v Variety) Gain(i, period int) float64 {
-	if v.shade <= 0 {
-		return 1
-	}
-	if period > 0 {
-		i = posMod(i, period)
-	}
-	return 1 + v.shade*(2*v.rng(i, 0x7368616465).Float64()-1)
-}
-
-func (v Variety) rng(i int, stream uint64) *rand.Rand {
-	return rand.New(rand.NewPCG(v.seed, uint64(int64(i))^stream)) //nolint:gosec // visual randomness, not security
-}
-
-// Scale is a at strength k (intensity): 1 as it is, 0 plain. The shade and
-// how much closer the view is scale with k, the view keeping its place in
-// the image; a flip stays until k reaches 0.
-func (a Appearance) Scale(k float64) Appearance {
-	if k == 1 {
-		return a
-	}
-	if k <= 0 {
-		return Plain
-	}
-	a.Gain = 1 + (a.Gain-1)*k
-	scaleView := func(at, side float64) (float64, float64) {
-		if side >= 1 {
-			return 0, 1
-		}
-		place := at / (1 - side) // 0 at the left or top edge, 1 at the other
-		side = 1 / (1 + (1/side-1)*k)
-		return place * (1 - side), side
-	}
-	a.View.X, a.View.W = scaleView(a.View.X, a.View.W)
-	a.View.Y, a.View.H = scaleView(a.View.Y, a.View.H)
-	return a
-}
-
-// Place is where the whole image goes, and whether it is mirrored, so that
-// a's view of it, flipped, fills the rectangle (left, top, width, height).
-// The rest of the image lies outside the rectangle.
-func (a Appearance) Place(left, top, width, height float64) (l, t, w, h float64) {
-	x, y := a.View.X, a.View.Y
-	if a.FlipX {
-		x = 1 - a.View.X - a.View.W
-	}
-	if a.FlipY {
-		y = 1 - a.View.Y - a.View.H
-	}
-	w, h = width/a.View.W, height/a.View.H
-	return left - x*w, top - y*h, w, h
-}
-
-// posMod is a mod b in [0, b).
-func posMod(a, b int) int { return ((a % b) + b) % b }

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
 	"github.com/nothinglefttolearn/nltl-animate/internal/outdir"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 )
 
 // TestMain keeps the developer's own output directory out of the tests; a
@@ -64,7 +64,7 @@ func TestValidateDetectsBPMWithAudio(t *testing.T) {
 func TestHeadlessCommandDisabledBPM(t *testing.T) {
 	o := opts(layoutSingle, "a.png")
 	o.NoBPM = true
-	if got, want := o.headlessCommand(), "nltl-animate --grade muted --motion steady --bpm disable track.wav a.png"; got != want {
+	if got, want := o.headlessCommand(), "nltl-animate --grade muted --motion steady --variation plain --bpm disable track.wav a.png"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 	o.NoAudio, o.AudioPath = true, ""
@@ -181,7 +181,7 @@ func TestLayersShowEveryImageAtOnce(t *testing.T) {
 		t.Errorf("summary %q, want %q", got, want)
 	}
 	o.Layers.Spread, o.BG = 0.5, "#fff"
-	if got, want := o.headlessCommand(), "nltl-animate layers --grade muted --motion steady --bpm 120 --seed 4 --spread 0.5 --bg #fff track.wav a.png b.png c.png"; got != want {
+	if got, want := o.headlessCommand(), "nltl-animate layers --grade muted --motion steady --variation plain --bpm 120 --seed 4 --spread 0.5 --bg #fff track.wav a.png b.png c.png"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
@@ -784,7 +784,7 @@ func TestCLIShade(t *testing.T) {
 	frameBytes := "139968000" // 30 frames * 1080*1080*4 bytes (1s)
 
 	t.Run("single image", func(t *testing.T) {
-		args, stdin := runCLI(t, "--motion", "shifting", audio, red)
+		args, stdin := runCLI(t, "--variation", "shifting", audio, red)
 		if argAfter(args, "-i") != "pipe:0" || stdin != frameBytes {
 			t.Errorf("a shaded single image should stream shaded copies: %v (stdin %s)", args, stdin)
 		}
@@ -798,7 +798,7 @@ func TestCLIShade(t *testing.T) {
 		"grid same images": {red, blue},
 	} {
 		t.Run(name, func(t *testing.T) {
-			args, stdin := runCLI(t, append([]string{"grid", "--n", "2", "--motion", "shifting", audio}, extra...)...)
+			args, stdin := runCLI(t, append([]string{"grid", "--n", "2", "--variation", "shifting", audio}, extra...)...)
 			// Each tile has its own shade, so frames are the whole grid
 			// and every tile moves separately.
 			if argAfter(args, "-video_size") != "1080x1080" || stdin != frameBytes {
@@ -810,10 +810,21 @@ func TestCLIShade(t *testing.T) {
 		})
 	}
 
-	t.Run("flip and reframe vary a single image too", func(t *testing.T) {
-		args, stdin := runCLI(t, "--motion", "scattered", audio, red)
+	t.Run("every variation varies a single image too", func(t *testing.T) {
+		args, stdin := runCLI(t, "--variation", "plenty", audio, red)
 		if argAfter(args, "-i") != "pipe:0" || stdin != frameBytes {
 			t.Errorf("a flipped and reframed single image should stream copies: %v (stdin %s)", args, stdin)
+		}
+	})
+
+	t.Run("a motion that was a variation says so", func(t *testing.T) {
+		cmd := newRootCmd()
+		cmd.SetArgs([]string{"--bpm", "120", "--motion", "shifting", audio, red})
+		cmd.SetOut(new(strings.Builder))
+		cmd.SetErr(new(strings.Builder))
+		err := cmd.Execute()
+		if err == nil || !strings.Contains(err.Error(), "--variation shifting") {
+			t.Errorf("--motion shifting: %v", err)
 		}
 	})
 
@@ -825,7 +836,7 @@ func TestCLIShade(t *testing.T) {
 	})
 
 	t.Run("no audio", func(t *testing.T) {
-		args, _ := runCLI(t, "--no-audio", "--motion", "shifting", "--bpm", "120", red)
+		args, _ := runCLI(t, "--no-audio", "--variation", "shifting", "--bpm", "120", red)
 		if got := argAfter(args, "-frames:v"); got != "90" { // 6 beats of 15 frames
 			t.Errorf("-frames:v = %s, want 90", got)
 		}
@@ -834,13 +845,13 @@ func TestCLIShade(t *testing.T) {
 
 func TestHeadlessCommandShade(t *testing.T) {
 	o := opts(layoutSingle, "a.png")
-	o.MotionName, o.Varied, o.Seed, o.HoldBeats, o.BPM = "shifting", "shade", 5, 2, 120
-	if got, want := o.headlessCommand(), "nltl-animate --grade muted --motion shifting --bpm 120 --hold-beats 2 --seed 5 track.wav a.png"; got != want {
+	o.VariationName, o.Varied, o.Seed, o.HoldBeats, o.BPM = "shifting", "shade", 5, 2, 120
+	if got, want := o.headlessCommand(), "nltl-animate --grade muted --motion steady --variation shifting --bpm 120 --hold-beats 2 --seed 5 track.wav a.png"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 	o = opts(layoutTrain, "a.png")
-	o.MotionName, o.Varied, o.Seed = "shifting", "shade", 6
-	if got, want := o.headlessCommand(), "nltl-animate train --grade muted --motion shifting --seed 6 track.wav a.png"; got != want {
+	o.VariationName, o.Varied, o.Seed = "shifting", "shade", 6
+	if got, want := o.headlessCommand(), "nltl-animate train --grade muted --motion steady --variation shifting --seed 6 track.wav a.png"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
@@ -855,7 +866,7 @@ func TestTrainWithSeveralImagesIsSeeded(t *testing.T) {
 	if !o.seeded() {
 		t.Fatal("a train of several images should use the seed for their order")
 	}
-	if got, want := o.headlessCommand(), "nltl-animate train --grade muted --motion steady --bpm 120 --seed 9 track.wav a.png b.png c.png"; got != want {
+	if got, want := o.headlessCommand(), "nltl-animate train --grade muted --motion steady --variation plain --bpm 120 --seed 9 track.wav a.png b.png c.png"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 	if got, want := o.layoutSummary(), "train — 24 copies of 3 images in random order, one per beat (seed 9)"; got != want {
@@ -866,7 +877,7 @@ func TestTrainWithSeveralImagesIsSeeded(t *testing.T) {
 func TestHeadlessCommandNoAudio(t *testing.T) {
 	o := opts(layoutSingle, "a.png", "b.png")
 	o.NoAudio, o.AudioPath, o.Seed = true, "", 5
-	if got, want := o.headlessCommand(), "nltl-animate --grade muted --motion steady --no-audio --seed 5 a.png b.png"; got != want {
+	if got, want := o.headlessCommand(), "nltl-animate --grade muted --motion steady --variation plain --no-audio --seed 5 a.png b.png"; got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
@@ -936,17 +947,17 @@ func TestHeadlessCommandOutputDirFromVariable(t *testing.T) {
 
 func TestVariedParts(t *testing.T) {
 	for _, c := range []struct {
-		shade, flip, reframe float64
-		want                 string
+		v    variation.Variation
+		want string
 	}{
-		{0, 0, 0, ""},
-		{10, 0, 0, "shade"},
-		{0, 50, 0, "flip"},
-		{0, 50, 60, "flip and reframe"},
-		{10, 50, 60, "shade, flip and reframe"},
+		{variation.Variation{}, ""},
+		{variation.Variation{Shade: 10}, "shade"},
+		{variation.Variation{Flip: 50}, "flip"},
+		{variation.Variation{Flip: 50, Reframe: 60}, "flip and reframe"},
+		{variation.Variation{Shade: 10, Flip: 50, Reframe: 60}, "shade, flip and reframe"},
+		{variation.Variation{Tilt: 5, Mono: 20, Fold: 10}, "tilt, mono and fold"},
 	} {
-		m := motion.Motion{Shade: c.shade, Flip: c.flip, Reframe: c.reframe}
-		if got := variedParts(m); got != c.want {
+		if got := variedParts(c.v); got != c.want {
 			t.Errorf("%+v: %q, want %q", c, got, c.want)
 		}
 	}

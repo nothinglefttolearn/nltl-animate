@@ -120,30 +120,31 @@ func renderScene(bg color.RGBA, sc Scene, a *assets.Assets, rng *rand.Rand) *ima
 			// An RGBA's sub-image is always an RGBA.
 			src = src.SubImage(l.Part.Rect(src.Bounds().Dx(), src.Bounds().Dy())).(*image.RGBA)
 		}
-		drawQuad(canvas, src, l.Quad, l.Clip, l.Gain, l.Alpha)
+		drawQuad(canvas, src, l.Quad, l.Clip, l.Gain, l.Mono, l.Alpha)
 	}
 	img := look.Blur(canvas, sc.Frame.Look)
 	if sc.TextAlpha > 0 {
 		if t := a.Text[sc.TextColor]; t != nil {
-			drawQuad(img, t, sc.Frame.Text, nil, 1, sc.TextAlpha)
+			drawQuad(img, t, sc.Frame.Text, nil, 1, false, sc.TextAlpha)
 		}
 	}
 	return look.Grade(img, sc.Frame.Look, rng)
 }
 
-// drawQuad draws src scaled and moved to q, and mirrored as q says, over
-// dst, with its brightness times gain and its opacity times alpha
-// (premultiplied, as the GPU's color scale does). Past its edges is
+// drawQuad draws src scaled and moved to q, and mirrored and turned as q
+// says, over dst, in black and white if mono, with its brightness times
+// gain and its opacity times alpha (premultiplied, as the GPU's color scale
+// does). Past its edges is
 // transparent, which smooths them; with a clip, it is cut off there
 // instead, its edge pixels filling the clip up to its edges (rounded to
 // whole pixels, so a grid's tiles meet with neither a gap nor an overlap).
-func drawQuad(dst, src *image.RGBA, q scene.Quad, clip *scene.Rect, gain, alpha float64) {
+func drawQuad(dst, src *image.RGBA, q scene.Quad, clip *scene.Rect, gain float64, mono bool, alpha float64) {
 	b := dst.Bounds()
 	if clip != nil {
 		b = image.Rect(int(math.Round(clip.Left)), int(math.Round(clip.Top)),
 			int(math.Round(clip.Left+clip.Width)), int(math.Round(clip.Top+clip.Height)))
 	}
-	layout.DrawPlaced(dst, b, src, q.Left, q.Top, q.Width, q.Height, q.FlipX, q.FlipY, gain, alpha, clip != nil)
+	layout.DrawPlaced(dst, b, src, q.Placement(), gain, mono, alpha, clip != nil)
 }
 
 // drawFaded draws src over dst at opacity alpha.

@@ -12,20 +12,26 @@ import (
 	"github.com/nothinglefttolearn/nltl-animate/internal/config"
 	"github.com/nothinglefttolearn/nltl-animate/internal/grade"
 	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 )
 
-// Kind is grades or motions: the two things a config file defines.
+// Kind is grades, motions or variations: the three things a config file
+// defines.
 type Kind string
 
 const (
-	Grades  Kind = "grade"
-	Motions Kind = "motion"
+	Grades     Kind = "grade"
+	Motions    Kind = "motion"
+	Variations Kind = "variation"
 )
+
+// Kinds are every kind, in the order a config file lists them.
+var Kinds = []Kind{Grades, Motions, Variations}
 
 // list is the config file's key for the kind.
 func (k Kind) list() string { return string(k) + "s" }
 
-// Dial is one number a grade or motion sets.
+// Dial is one number a grade, motion or variation sets.
 type Dial struct {
 	Key  string
 	Help string // what it does, and its range, in plain words
@@ -37,13 +43,23 @@ type Dial struct {
 
 // Dials are the kind's dials, in the order they're written.
 func (k Kind) Dials() []Dial {
-	if k == Grades {
+	switch k {
+	case Grades:
 		return []Dial{
 			{Key: "contrast", Help: "contrast change, % (-100 flat gray to 100)", Min: -100, Max: 100},
 			{Key: "saturation", Help: "color change, % (-100 black and white to 100)", Min: -100, Max: 100},
 			{Key: "softness", Help: "blur (0 sharp to 100 heavily smeared)", Min: 0, Max: 100},
 			{Key: "vignette", Help: "corners darkened (0 none to 100)", Min: 0, Max: 100},
 			{Key: "grain", Help: "film grain (0 clean to 100)", Min: 0, Max: 100},
+		}
+	case Variations:
+		return []Dial{
+			{Key: "shade", Help: fmt.Sprintf("shade: each image shown lighter or darker, %% (0–%d)", variation.MaxShade), Min: 0, Max: variation.MaxShade},
+			{Key: "flip", Help: "flip: chance an image is shown mirrored or upside down, % (0–100)", Min: 0, Max: 100},
+			{Key: "reframe", Help: fmt.Sprintf("reframe: a part of each image, up to %% closer (0–%d)", variation.MaxReframe), Min: 0, Max: variation.MaxReframe},
+			{Key: "tilt", Help: fmt.Sprintf("tilt: each image turned up to this far either way, degrees (0–%d)", variation.MaxTilt), Min: 0, Max: variation.MaxTilt},
+			{Key: "mono", Help: "mono: chance an image is shown in black and white, % (0–100)", Min: 0, Max: 100},
+			{Key: "fold", Help: "fold: chance half of an image is mirrored onto the other half, % (0–100)", Min: 0, Max: 100},
 		}
 	}
 	return []Dial{
@@ -52,32 +68,33 @@ func (k Kind) Dials() []Dial {
 		{Key: "shake", Help: "shake: drift and jitter, % of the frame (0–10)", Min: 0, Max: 10},
 		{Key: "pulse", Help: "pulse: brightness swell, % (0–100)", Min: 0, Max: 100},
 		{Key: "pulse_beats", Help: "beats per pulse (more than 0)", Min: 0, Positive: true},
-		{Key: "shade", Help: "shade: each image shown lighter or darker, % (0–50)", Min: 0, Max: 50},
-		{Key: "flip", Help: "flip: chance an image is shown mirrored or upside down, % (0–100)", Min: 0, Max: 100},
-		{Key: "reframe", Help: fmt.Sprintf("reframe: a part of each image, up to %% closer (0–%d)", motion.MaxReframe), Min: 0, Max: motion.MaxReframe},
 	}
 }
 
 // DefaultBase is what a custom one without extends builds on.
 func (k Kind) DefaultBase() string {
-	if k == Grades {
+	switch k {
+	case Grades:
 		return grade.Default
+	case Variations:
+		return variation.Default
 	}
 	return motion.Default
 }
 
-// Custom is a custom grade or motion as the form shows it.
+// Custom is a custom grade, motion or variation as the form shows it.
 type Custom struct {
 	Kind        Kind
 	Name        string
 	Description string
-	// Extends is the grade or motion it builds on.
+	// Extends is the one of the same kind it builds on.
 	Extends string
 	// Values are its dials, in Kind.Dials order, inherited ones included.
 	Values []float64
 }
 
-// Choice is a grade or motion to pick: a built-in or a custom one.
+// Choice is a grade, motion or variation to pick: a built-in or a custom
+// one.
 type Choice struct {
 	Name        string
 	Description string
@@ -90,7 +107,11 @@ func gradeValues(g grade.Grade) []float64 {
 }
 
 func motionValues(m motion.Motion) []float64 {
-	return []float64{m.Breath, m.BreathBeats, m.Shake, m.Pulse, m.PulseBeats, m.Shade, m.Flip, m.Reframe}
+	return []float64{m.Breath, m.BreathBeats, m.Shake, m.Pulse, m.PulseBeats}
+}
+
+func variationValues(v variation.Variation) []float64 {
+	return []float64{v.Shade, v.Flip, v.Reframe, v.Tilt, v.Mono, v.Fold}
 }
 
 func toGrade(name string, v []float64) grade.Grade {
@@ -98,34 +119,76 @@ func toGrade(name string, v []float64) grade.Grade {
 }
 
 func toMotion(name string, v []float64) motion.Motion {
-	return motion.Motion{Name: name, Breath: v[0], BreathBeats: v[1], Shake: v[2], Pulse: v[3], PulseBeats: v[4], Shade: v[5], Flip: v[6], Reframe: v[7]}
+	return motion.Motion{Name: name, Breath: v[0], BreathBeats: v[1], Shake: v[2], Pulse: v[3], PulseBeats: v[4]}
 }
 
-// Summary is the values in plain words, as `nltl-animate grades` and
-// `motions` say them.
+func toVariation(name string, v []float64) variation.Variation {
+	return variation.Variation{Name: name, Shade: v[0], Flip: v[1], Reframe: v[2], Tilt: v[3], Mono: v[4], Fold: v[5]}
+}
+
+// Summary is the values in plain words, as `nltl-animate grades`,
+// `motions` and `variations` say them.
 func (k Kind) Summary(v []float64) string {
-	if k == Grades {
+	switch k {
+	case Grades:
 		return toGrade("", v).Summary()
+	case Variations:
+		return toVariation("", v).Summary()
 	}
 	return toMotion("", v).Summary()
 }
 
 // Validate reports every value out of its range.
 func (k Kind) Validate(name string, v []float64) error {
-	if k == Grades {
+	switch k {
+	case Grades:
 		return toGrade(name, v).Validate()
+	case Variations:
+		return toVariation(name, v).Validate()
 	}
 	return toMotion(name, v).Validate()
 }
 
 // BuiltIn reports whether name is a built-in of the kind.
 func (k Kind) BuiltIn(name string) bool {
-	if k == Grades {
-		_, ok := grade.Get(name)
-		return ok
-	}
-	_, ok := motion.Get(name)
+	_, ok := k.builtIn(name)
 	return ok
+}
+
+// builtIn is the built-in called name's description, if there is one.
+func (k Kind) builtIn(name string) (description string, ok bool) {
+	switch k {
+	case Grades:
+		g, ok := grade.Get(name)
+		return g.Description, ok
+	case Variations:
+		v, ok := variation.Get(name)
+		return v.Description, ok
+	}
+	m, ok := motion.Get(name)
+	return m.Description, ok
+}
+
+// builtInNames are the kind's built-ins, sorted.
+func (k Kind) builtInNames() []string {
+	switch k {
+	case Grades:
+		return grade.Names()
+	case Variations:
+		return variation.Names()
+	}
+	return motion.Names()
+}
+
+// sceneKeys are a scene's keys that name one of the kind.
+func (k Kind) sceneKeys() []string {
+	switch k {
+	case Grades:
+		return []string{"grade"}
+	case Variations:
+		return []string{"variation"}
+	}
+	return []string{"motion", "free_motion"}
 }
 
 // customNodes are the config file's entries of the kind.
@@ -157,12 +220,21 @@ func (e *Editor) Customs(k Kind) ([]Custom, error) {
 
 // resolved is the values of the custom or built-in name, or nil.
 func resolved(cfg *config.Config, k Kind, name string) []float64 {
-	if k == Grades {
+	switch k {
+	case Grades:
 		if g, ok := cfg.GetGrade(name); ok {
 			return gradeValues(g)
 		}
 		if g, ok := grade.Get(name); ok {
 			return gradeValues(g)
+		}
+		return nil
+	case Variations:
+		if v, ok := cfg.GetVariation(name); ok {
+			return variationValues(v)
+		}
+		if v, ok := variation.Get(name); ok {
+			return variationValues(v)
 		}
 		return nil
 	}
@@ -175,8 +247,8 @@ func resolved(cfg *config.Config, k Kind, name string) []float64 {
 	return nil
 }
 
-// Values are the dials of the grade or motion called name, custom or built
-// in, or nil if there's none.
+// Values are the dials of the grade, motion or variation called name,
+// custom or built in, or nil if there's none.
 func (e *Editor) Values(k Kind, name string) []float64 {
 	cfg, err := e.config()
 	if err != nil {
@@ -185,8 +257,8 @@ func (e *Editor) Values(k Kind, name string) []float64 {
 	return resolved(cfg, k, name)
 }
 
-// Choices are every grade or motion a scene can pick: the custom ones first,
-// then the built-ins they don't replace.
+// Choices are every grade, motion or variation a scene can pick: the custom
+// ones first, then the built-ins they don't replace.
 func (e *Editor) Choices(k Kind) []Choice {
 	customs, _ := e.Customs(k)
 	var out []Choice
@@ -195,26 +267,12 @@ func (e *Editor) Choices(k Kind) []Choice {
 		out = append(out, Choice{Name: c.Name, Description: c.Description, Summary: k.Summary(c.Values), Custom: true})
 		seen[c.Name] = true
 	}
-	var names []string
-	if k == Grades {
-		names = grade.Names()
-	} else {
-		names = motion.Names()
-	}
-	for _, n := range names {
+	for _, n := range k.builtInNames() {
 		if seen[n] {
 			continue
 		}
-		v := e.Values(k, n)
-		desc := ""
-		if k == Grades {
-			g, _ := grade.Get(n)
-			desc = g.Description
-		} else {
-			m, _ := motion.Get(n)
-			desc = m.Description
-		}
-		out = append(out, Choice{Name: n, Description: desc, Summary: k.Summary(v)})
+		desc, _ := k.builtIn(n)
+		out = append(out, Choice{Name: n, Description: desc, Summary: k.Summary(e.Values(k, n))})
 	}
 	return out
 }
@@ -305,7 +363,7 @@ func (e *Editor) checkCustom(c Custom, self string) error {
 	return c.Kind.Validate(name, c.Values)
 }
 
-// AddCustom adds a custom grade or motion at the end of the config file,
+// AddCustom adds a custom grade, motion or variation at the end of the config file,
 // making the file if the Set has none.
 func (e *Editor) AddCustom(c Custom) error {
 	c.Name = strings.TrimSpace(c.Name)
@@ -319,7 +377,7 @@ func (e *Editor) AddCustom(c Custom) error {
 	l := mapGet(root, c.Kind.list())
 	if l == nil || l.Kind != yaml.SequenceNode {
 		l = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
-		mapSet(root, c.Kind.list(), l, []string{"grades", "motions"})
+		mapSet(root, c.Kind.list(), l, []string{"grades", "motions", "variations"})
 	}
 	m := mapping()
 	e.writeCustom(m, Custom{Kind: c.Kind}, c)
@@ -353,12 +411,8 @@ func (e *Editor) UpdateCustom(name string, c Custom) error {
 
 // rename points everything that names the custom one old at new.
 func (e *Editor) rename(k Kind, old, new string) {
-	keys := []string{"grade"}
-	if k == Motions {
-		keys = []string{"motion", "free_motion"}
-	}
 	for _, n := range e.sceneNodes() {
-		for _, key := range keys {
+		for _, key := range k.sceneKeys() {
 			if v := mapGet(n, key); v != nil && v.Value == old {
 				v.Value = new
 				e.setDirty = true
@@ -376,7 +430,8 @@ func (e *Editor) rename(k Kind, old, new string) {
 // the custom ones that extend it.
 func (e *Editor) UsedBy(k Kind, name string) (scenes, extendedBy []string) {
 	for _, sc := range e.Scenes() {
-		if (k == Grades && sc.Grade == name) || (k == Motions && (sc.Motion == name || sc.FreeMotion == name)) {
+		if (k == Grades && sc.Grade == name) || (k == Motions && (sc.Motion == name || sc.FreeMotion == name)) ||
+			(k == Variations && sc.Variation == name) {
 			scenes = append(scenes, sc.Name)
 		}
 	}

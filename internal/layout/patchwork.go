@@ -16,6 +16,7 @@ import (
 	"github.com/nothinglefttolearn/nltl-animate/internal/frames"
 	"github.com/nothinglefttolearn/nltl-animate/internal/grade"
 	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 )
 
 // The patchwork's settings: how many patches, and how uneven they are (a
@@ -173,8 +174,8 @@ func PatchworkSheet(img image.Image, patches []Patch, w, h int) *image.RGBA {
 // in every patch, in the order of Sequence, or, mixed, to an image of
 // each patch's own, dealt as MosaicSequence deals tiles. Every patch moves
 // with the motion's breath and shake at its own size, all in sync, and is
-// cut off at its edges; with a variety, each patch at each switch is a new
-// appearance with its own shade, flip and reframe. The pulse and grade go
+// cut off at its edges; with a variation, each patch at each switch is a new
+// appearance with its own variation. The pulse and grade go
 // over the whole frame (PatchworkFilter). It implements ffmpeg.FrameSource.
 type Patchwork struct {
 	// Loop makes the patchwork repeat after one step per image (see
@@ -185,9 +186,9 @@ type Patchwork struct {
 	// see motion.AssumedBPM).
 	Motion motion.Motion
 	BPM    int
-	// Variety gives every patch its own shade, flip and reframe at every
+	// Variation deals every patch its own appearance at every
 	// switch.
-	Variety motion.Variety
+	Variation variation.Deck
 
 	w, h   int
 	sheets []*image.RGBA
@@ -268,7 +269,7 @@ func (p *Patchwork) RenderFrame(dst *image.RGBA, i int) {
 		// As Layers places a picture, within the patch.
 		left := float64(r.Min.X) + pw/2 - pose.Zoom*(pw/2+pose.X)
 		top := float64(r.Min.Y) + ph/2 - pose.Zoom*(ph/2+pose.Y)
-		a := p.Variety.At(step*len(p.rects)+t, p.period)
+		a := p.Variation.At(step*len(p.rects)+t, p.period)
 		drawAppearance(cut, src, a, left, top, pw*pose.Zoom, ph*pose.Zoom, 1)
 	}
 }

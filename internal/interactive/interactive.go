@@ -15,6 +15,7 @@ import (
 	"github.com/nothinglefttolearn/nltl-animate/internal/layout"
 	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
 	"github.com/nothinglefttolearn/nltl-animate/internal/outdir"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 )
 
 var audioExts = map[string]bool{
@@ -36,39 +37,42 @@ const (
 
 // Choices holds what the user picked in the form.
 type Choices struct {
-	Layout     string
-	AudioPath  string // empty for a silent loop
-	ImagePaths []string
-	GradeName  string
-	MotionName string
-	BPM        int
-	AutoBPM    bool
-	NoBPM      bool // "disable": no tempo, nothing follows the beat
-	GridN      int
-	Tiles      string // grid with several images: "same" or "mixed"
-	PatchN     int
-	Patches    string // patchwork with several images: "same" or "mixed"
-	OutputDir  string // empty: next to the audio file, or the first image
-	Preview    bool   // render a preview first (see AfterPreview)
+	Layout        string
+	AudioPath     string // empty for a silent loop
+	ImagePaths    []string
+	GradeName     string
+	MotionName    string
+	VariationName string
+	BPM           int
+	AutoBPM       bool
+	NoBPM         bool // "disable": no tempo, nothing follows the beat
+	GridN         int
+	Tiles         string // grid with several images: "same" or "mixed"
+	PatchN        int
+	Patches       string // patchwork with several images: "same" or "mixed"
+	OutputDir     string // empty: next to the audio file, or the first image
+	Preview       bool   // render a preview first (see AfterPreview)
 }
 
 // Defaults pre-fills the form (typically from command-line flags) and supplies
-// custom grades and motions loaded from --config so they can be picked
-// alongside the built-ins.
+// custom grades, motions and variations loaded from --config so they can be
+// picked alongside the built-ins.
 type Defaults struct {
-	NoAudio       bool
-	GradeName     string
-	MotionName    string
-	BPM           int
-	AutoBPM       bool
-	NoBPM         bool
-	GridN         int
-	Tiles         string
-	PatchN        int
-	Patches       string
-	OutputDir     string // from --output-dir or outdir.EnvVar
-	CustomGrades  []grade.Grade
-	CustomMotions []motion.Motion
+	NoAudio          bool
+	GradeName        string
+	MotionName       string
+	VariationName    string
+	BPM              int
+	AutoBPM          bool
+	NoBPM            bool
+	GridN            int
+	Tiles            string
+	PatchN           int
+	Patches          string
+	OutputDir        string // from --output-dir or outdir.EnvVar
+	CustomGrades     []grade.Grade
+	CustomMotions    []motion.Motion
+	CustomVariations []variation.Variation
 
 	// Previous, when set, pre-fills every field with what was picked last
 	// time instead (going back to the form after a preview).
@@ -90,18 +94,19 @@ func Run(d Defaults) (*Choices, error) {
 	}
 
 	var (
-		layoutName = LayoutSingle
-		audioPath  = ""
-		imagePaths []string
-		tiles      = orFirst(d.Tiles, []string{"same", "mixed"})
-		gridStr    = strconv.Itoa(max(1, d.GridN))
-		patches    = orFirst(d.Patches, []string{"same", "mixed"})
-		patchStr   = strconv.Itoa(max(layout.MinPatches, d.PatchN))
-		gradeName  = d.GradeName
-		motionName = d.MotionName
-		bpmStr     = bpmField(d.BPM, d.NoBPM)
-		outputDir  = d.OutputDir
-		preview    = true
+		layoutName    = LayoutSingle
+		audioPath     = ""
+		imagePaths    []string
+		tiles         = orFirst(d.Tiles, []string{"same", "mixed"})
+		gridStr       = strconv.Itoa(max(1, d.GridN))
+		patches       = orFirst(d.Patches, []string{"same", "mixed"})
+		patchStr      = strconv.Itoa(max(layout.MinPatches, d.PatchN))
+		gradeName     = d.GradeName
+		motionName    = d.MotionName
+		variationName = d.VariationName
+		bpmStr        = bpmField(d.BPM, d.NoBPM)
+		outputDir     = d.OutputDir
+		preview       = true
 	)
 	if len(imageFiles) == 1 {
 		imagePaths = imageFiles
@@ -113,7 +118,7 @@ func Run(d Defaults) (*Choices, error) {
 		layoutName, audioPath, imagePaths = p.Layout, p.AudioPath, p.ImagePaths
 		tiles, gridStr = p.Tiles, strconv.Itoa(p.GridN)
 		patches, patchStr = p.Patches, strconv.Itoa(p.PatchN)
-		gradeName, motionName = p.GradeName, p.MotionName
+		gradeName, motionName, variationName = p.GradeName, p.MotionName, p.VariationName
 		outputDir, preview = p.OutputDir, p.Preview
 		bpmStr = bpmField(p.BPM, p.NoBPM)
 	}
@@ -170,7 +175,7 @@ func Run(d Defaults) (*Choices, error) {
 				).
 				Value(&patches),
 		).WithHideFunc(func() bool { return layoutName != LayoutPatchwork || len(imagePaths) < 2 }),
-		lookGroup(d, &gradeName, &motionName),
+		lookGroup(d, &gradeName, &motionName, &variationName),
 		huh.NewGroup(
 			huh.NewInput().
 				Title("BPM").
@@ -221,43 +226,47 @@ func Run(d Defaults) (*Choices, error) {
 	patchN, _ := strconv.Atoi(patchStr)
 
 	return &Choices{
-		Layout:     layoutName,
-		AudioPath:  audioPath,
-		ImagePaths: imagePaths,
-		GradeName:  gradeName,
-		MotionName: motionName,
-		BPM:        bpm,
-		AutoBPM:    autoBPM,
-		NoBPM:      noBPM,
-		GridN:      gridN,
-		Tiles:      tiles,
-		PatchN:     patchN,
-		Patches:    patches,
-		OutputDir:  strings.TrimSpace(outputDir),
-		Preview:    preview,
+		Layout:        layoutName,
+		AudioPath:     audioPath,
+		ImagePaths:    imagePaths,
+		GradeName:     gradeName,
+		MotionName:    motionName,
+		VariationName: variationName,
+		BPM:           bpm,
+		AutoBPM:       autoBPM,
+		NoBPM:         noBPM,
+		GridN:         gridN,
+		Tiles:         tiles,
+		PatchN:        patchN,
+		Patches:       patches,
+		OutputDir:     strings.TrimSpace(outputDir),
+		Preview:       preview,
 	}, nil
 }
 
-// RunLook asks only for the grade and motion, starting from c's, and
-// changes them in c.
+// RunLook asks only for the grade, motion and variation, starting from c's,
+// and changes them in c.
 func RunLook(d Defaults, c *Choices) error {
-	gradeName, motionName := c.GradeName, c.MotionName
-	if err := runForm(huh.NewForm(lookGroup(d, &gradeName, &motionName))); err != nil {
+	gradeName, motionName, variationName := c.GradeName, c.MotionName, c.VariationName
+	if err := runForm(huh.NewForm(lookGroup(d, &gradeName, &motionName, &variationName))); err != nil {
 		return err
 	}
-	c.GradeName, c.MotionName = gradeName, motionName
+	c.GradeName, c.MotionName, c.VariationName = gradeName, motionName, variationName
 	return nil
 }
 
-// lookGroup is the form page with the grade and the motion. Below each list
-// it shows the dial values of the highlighted one.
-func lookGroup(d Defaults, gradeName, motionName *string) *huh.Group {
+// lookGroup is the form page with the grade, the motion and the variation.
+// Below each list it shows the dial values of the highlighted one.
+func lookGroup(d Defaults, gradeName, motionName, variationName *string) *huh.Group {
 	gradeOpts, gradeNames, gradeSums := namedOptions(d.CustomGrades, grade.Names(), grade.Get,
 		func(g grade.Grade) (string, string, string) { return g.Name, g.Description, g.Summary() })
 	motionOpts, motionNames, motionSums := namedOptions(d.CustomMotions, motion.Names(), motion.Get,
 		func(m motion.Motion) (string, string, string) { return m.Name, m.Description, m.Summary() })
 	*gradeName = orFirst(*gradeName, gradeNames)
+	variationOpts, variationNames, variationSums := namedOptions(d.CustomVariations, variation.Names(), variation.Get,
+		func(v variation.Variation) (string, string, string) { return v.Name, v.Description, v.Summary() })
 	*motionName = orFirst(*motionName, motionNames)
+	*variationName = orFirst(*variationName, variationNames)
 	return huh.NewGroup(
 		huh.NewSelect[string]().
 			Title("Grade").
@@ -273,6 +282,13 @@ func lookGroup(d Defaults, gradeName, motionName *string) *huh.Group {
 			}, motionName).
 			Options(motionOpts...).
 			Value(motionName),
+		huh.NewSelect[string]().
+			Title("Variation").
+			DescriptionFunc(func() string {
+				return "how every image shown differs from the original (plain: not at all; the others get more out of few images)\n" + variationSums[*variationName]
+			}, variationName).
+			Options(variationOpts...).
+			Value(variationName),
 	)
 }
 
@@ -285,7 +301,7 @@ type Next int
 
 const (
 	NextFull       Next = iota // render the full clip with the same settings
-	NextLook                   // change the grade or motion, then preview again
+	NextLook                   // change the grade, motion or variation, then preview again
 	NextReseed                 // same settings, a new seed, preview again
 	NextEverything             // the whole form again, then preview again
 	NextQuit                   // stop, keeping the preview
@@ -314,7 +330,7 @@ func AfterPreview(reseed bool) (Next, error) {
 func afterPreviewOptions(reseed bool) []huh.Option[Next] {
 	opts := []huh.Option[Next]{
 		huh.NewOption("Render the full clip", NextFull),
-		huh.NewOption("Change grade or motion", NextLook),
+		huh.NewOption("Change grade, motion or variation", NextLook),
 	}
 	if reseed {
 		opts = append(opts, huh.NewOption("Same settings, new seed (new image order and appearances)", NextReseed))
@@ -406,7 +422,7 @@ func fileOptions(files []string) []huh.Option[string] {
 	return opts
 }
 
-// namedOptions lists custom grades or motions first, then built-ins not
+// namedOptions lists custom grades, motions or variations first, then built-ins not
 // shadowed by a custom one of the same name. It also returns the option
 // values in order, and each one's dial values by name.
 func namedOptions[T any](custom []T, builtinNames []string, get func(string) (T, bool),

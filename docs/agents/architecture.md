@@ -6,21 +6,22 @@ A map of the packages and the rules between them. The code has the details. For 
 
 `cmd/nltl-animate` (Cobra) resolves a layout, a grade and a motion by name: custom ones from `--config` YAML (`internal/config`) first, then the built-ins. It hands `internal/ffmpeg` a video input plus a filtergraph. ffmpeg is the visual engine, not just an encoder. In the command: `main.go` is the root and the listings, `layouts.go` the layout subcommands, `render.go` the options, validation and per-layout wiring.
 
-## Grades and motions
+## Grades, motions and variations
 
-`internal/grade` and `internal/motion` are each a flat struct, a small built-in map, lookup by name, validation and a plain-words summary. In the config, custom entries `extends` a built-in or earlier custom one of the same kind.
+`internal/grade`, `internal/motion` and `internal/variation` are each a flat struct, a small built-in map, lookup by name, validation and a plain-words summary. In the config, custom entries `extends` a built-in or earlier custom one of the same kind.
 
 - Over a layout, the motion's movement (breath and shake: scale/crop/zoompan, at tile size in a grid) runs first, then the grade, which carries the motion's pulse as its brightness so both share one pass.
 - Grade dials are percentages, with 0 meaning untouched. Motion strengths are percentages of the frame, and rates are in beats. Without `--bpm` the tempo is detected from the audio. Only a silent loop falls back to an assumed tempo.
 - The crop-in is derived from breath and shake, so image edges never show.
 - Each package translates its own dials into ffmpeg values. Nothing outside them should know ffmpeg units.
-- Shade, flip and reframe are the exception: layouts apply them in Go while building frames, one appearance at a time ([ADR 0002](../adr/0002-shade-lives-in-motion.md), [ADR 0006](../adr/0006-flip-and-reframe.md)). So a single image or grid with any of them becomes a frame stream instead of a looped still.
+- The variation is the exception: layouts apply it in Go while building frames, one appearance at a time ([ADR 0008](../adr/0008-variation-leaves-motion.md)). So a single image or grid with any variation becomes a frame stream instead of a looped still.
+- `variation.Deck` deals the appearances (`At(i, period)`), random access by appearance number, so a layout can ask for any one. `Appearance.Pieces` is the geometry every drawing path shares: the image placed (view, flip, tilt as a turn about the picture's middle, enlarged to cover), and a fold as two pieces, each clipped to its half. `layout.drawAppearance` draws the pieces on the CPU; nltl-live turns them into `scene.Layer`s.
 
 ## Layouts and video inputs
 
 Every layout takes one or more images. ffmpeg gets one of two inputs:
 
-- **A looped still** (`-loop 1`): `single`, and `grid` with one image and no shade, flip or reframe. `grid` is then a pure filtergraph (move at tile size, split, xstack, pulse and grade).
+- **A looped still** (`-loop 1`): `single`, and `grid` with one image and the `plain` variation. `grid` is then a pure filtergraph (move at tile size, split, xstack, pulse and grade).
 - **A raw RGBA frame stream on stdin**, drawn in Go by `internal/layout`. Single with several images and grid `--tiles same` cycle pre-cropped images. Grid `--tiles mixed` composes the grid with a sequence per tile and crops each tile back out to move it. Train projects billboards onto a perspective track. Layers moves each layer in Go (the Go twin of the motion's filter, which nltl-live shares), so only the pulse and grade run in ffmpeg. Patchwork is always a frame stream, even with one image. Frames are drawn in parallel and written in order.
 
 ### Patchwork

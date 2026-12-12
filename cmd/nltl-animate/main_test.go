@@ -94,14 +94,14 @@ func TestHeadlessCommand(t *testing.T) {
 		opts renderOptions
 		want string
 	}{
-		{"minimal", base, "nltl-animate --grade dark --motion gentle a.wav i.jpg"},
-		{"all flags", full, "nltl-animate --grade dark --motion gentle --bpm 138 --preview --config nltl.yaml --output-dir out a.wav i.jpg"},
-		{"several images", several, "nltl-animate --grade dark --motion gentle --hold 3 --seed 42 a.wav a.png b.png"},
-		{"grid mixed", gridMixed, "nltl-animate grid --grade dark --motion gentle --seed 9 --n 3 --tiles mixed a.wav a.png b.png"},
-		{"grid", grid, "nltl-animate grid --grade dark --motion gentle --n 4 a.wav i.jpg"},
-		{"patchwork", patchwork, "nltl-animate patchwork --grade dark --motion gentle --seed 5 --n 7 a.wav i.jpg"},
-		{"patchwork mixed", patchworkMixed, "nltl-animate patchwork --grade dark --motion gentle --seed 9 --n 12 --patches mixed --uneven 80 a.wav a.png b.png"},
-		{"train only changed flags", train, "nltl-animate train --grade dark --motion gentle --copies 30 --vanish 0.7 --bg #112233 a.wav i.jpg"},
+		{"minimal", base, "nltl-animate --grade dark --motion gentle --variation plain a.wav i.jpg"},
+		{"all flags", full, "nltl-animate --grade dark --motion gentle --variation plain --bpm 138 --preview --config nltl.yaml --output-dir out a.wav i.jpg"},
+		{"several images", several, "nltl-animate --grade dark --motion gentle --variation plain --hold 3 --seed 42 a.wav a.png b.png"},
+		{"grid mixed", gridMixed, "nltl-animate grid --grade dark --motion gentle --variation plain --seed 9 --n 3 --tiles mixed a.wav a.png b.png"},
+		{"grid", grid, "nltl-animate grid --grade dark --motion gentle --variation plain --n 4 a.wav i.jpg"},
+		{"patchwork", patchwork, "nltl-animate patchwork --grade dark --motion gentle --variation plain --seed 5 --n 7 a.wav i.jpg"},
+		{"patchwork mixed", patchworkMixed, "nltl-animate patchwork --grade dark --motion gentle --variation plain --seed 9 --n 12 --patches mixed --uneven 80 a.wav a.png b.png"},
+		{"train only changed flags", train, "nltl-animate train --grade dark --motion gentle --variation plain --copies 30 --vanish 0.7 --bg #112233 a.wav i.jpg"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

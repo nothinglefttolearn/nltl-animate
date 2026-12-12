@@ -8,21 +8,21 @@ import (
 	"math"
 	"math/rand/v2"
 
-	"github.com/nothinglefttolearn/nltl-animate/internal/motion"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 	"github.com/nothinglefttolearn/nltl-animate/internal/video"
 )
 
 // Cycle shows a random one of its images on every frame (or every Hold
-// frames), never the same image twice in a row. With a variety (shade, flip
-// or reframe), every switch is a new appearance with its own, so even a
-// single image looks different on every switch. It implements
+// frames), never the same image twice in a row. With a variation, every
+// switch is a new appearance with its own, so even a single image looks
+// different on every switch. It implements
 // ffmpeg.FrameSource.
 type Cycle struct {
 	// Loop makes the sequence repeat: see LoopSequence. The appearances
 	// then repeat with the clip.
 	Loop bool
-	// Variety gives each switch its own shade, flip and reframe.
-	Variety motion.Variety
+	// Variation deals each switch its own appearance.
+	Variation variation.Deck
 
 	w, h   int
 	images []*image.RGBA
@@ -55,7 +55,7 @@ func (c *Cycle) WriteFrames(w io.Writer, n int) error {
 		seq = LoopSequence
 	}
 	var varied *image.RGBA
-	if c.Variety.On() {
+	if c.Variation.On() {
 		varied = image.NewRGBA(image.Rect(0, 0, c.w, c.h))
 	}
 	period := shadePeriod(c.Loop, n, c.hold, 1)
@@ -63,7 +63,7 @@ func (c *Cycle) WriteFrames(w io.Writer, n int) error {
 		frame := c.images[idx].Pix
 		if varied != nil {
 			if i%c.hold == 0 {
-				vary(varied, c.images[idx], c.Variety.At(i/c.hold, period))
+				vary(varied, c.images[idx], c.Variation.At(i/c.hold, period))
 			}
 			frame = varied.Pix
 		}

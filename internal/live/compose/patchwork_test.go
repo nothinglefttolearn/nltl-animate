@@ -24,10 +24,8 @@ func TestPatchworkLooksLikeNltlAnimate(t *testing.T) {
 	const w, h, bpm = 320, 180, 120
 	srcs := []*image.RGBA{pattern(200, 120, 40), pattern(90, 150, 200), pattern(160, 160, 120)}
 	nervous, _ := motion.Get("nervous")
-	scattered, _ := motion.Get("scattered")
-	m := motion.Motion{Name: "varied", Breath: 4, BreathBeats: 2, Shake: nervous.Shake, PulseBeats: 1,
-		Shade: scattered.Shade, Flip: scattered.Flip, Reframe: scattered.Reframe}
-	sc := set.Scene{Name: "patches", Layout: set.Patchwork, Images: []string{"a", "b", "c"}, Motion: m, FreeMotion: m,
+	m := motion.Motion{Name: "moving", Breath: 4, BreathBeats: 2, Shake: nervous.Shake, PulseBeats: 1}
+	sc := set.Scene{Name: "patches", Layout: set.Patchwork, Images: []string{"a", "b", "c"}, Motion: m, FreeMotion: m, Variation: everything,
 		Grade: grade.Grade{}, Seed: 5, HoldBeats: 4, PatchN: 8, Uneven: 70, Patches: set.Mixed}
 
 	patches := layout.Patches(sc.PatchN, sc.Uneven, float64(w)/h, sc.Seed)
@@ -39,7 +37,7 @@ func TestPatchworkLooksLikeNltlAnimate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pw.Motion, pw.BPM, pw.Variety = m, bpm, m.Variety(sc.Seed)
+	pw.Motion, pw.BPM, pw.Variation = m, bpm, everything.Deck(sc.Seed)
 	const frames = 200
 	var buf bytes.Buffer
 	if err := pw.WriteFrames(&buf, frames); err != nil {

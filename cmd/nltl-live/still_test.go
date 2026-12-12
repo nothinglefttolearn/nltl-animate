@@ -69,7 +69,7 @@ func TestStill(t *testing.T) {
 // renders on the CPU, so it shows them.
 func TestStillGridAndTrain(t *testing.T) {
 	setPath := demoSet(t, "")
-	yaml := "scenes:\n  - name: tiles\n    layout: grid\n    images: [a.png, b.png]\n    tiles: mixed\n    motion: scattered\n    bars: 8\n" +
+	yaml := "scenes:\n  - name: tiles\n    layout: grid\n    images: [a.png, b.png]\n    tiles: mixed\n    variation: plenty\n    bars: 8\n" +
 		"  - name: cars\n    layout: train\n    images: [a.png, b.png]\n    bars: 8\n"
 	if err := os.WriteFile(setPath, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)

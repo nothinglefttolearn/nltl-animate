@@ -95,12 +95,8 @@ func TestSummary(t *testing.T) {
 	if got, want := m.Summary(), "1% breath every 8 beats, 0.2% shake, 2% pulse every 4 beats"; got != want {
 		t.Errorf("Summary = %q, want %q", got, want)
 	}
-	shifting, _ := Get("shifting")
-	if got, want := shifting.Summary(), "1% breath every 8 beats, 0.2% shake, 2% pulse every 4 beats, 15% shade"; got != want {
-		t.Errorf("shifting Summary = %q, want %q", got, want)
-	}
 	still, _ := Get("still")
-	if got := still.Summary(); got != "no breath, shake, pulse or shade" {
+	if got := still.Summary(); got != "no breath, shake or pulse" {
 		t.Errorf("still Summary = %q", got)
 	}
 }
@@ -115,8 +111,8 @@ func TestValidate(t *testing.T) {
 		{"valid", func(*Motion) {}, nil},
 		{"missing name", func(m *Motion) { m.Name = "" }, []string{"name is required"}},
 		{"zero beats", func(m *Motion) { m.BreathBeats, m.PulseBeats = 0, 0 }, []string{"breath_beats", "pulse_beats"}},
-		{"out of range", func(m *Motion) { m.Breath, m.Shake, m.Pulse, m.Shade = 51, 11, 101, 51 }, []string{"breath", "shake", "pulse", "shade"}},
-		{"negative", func(m *Motion) { m.Breath, m.Shake, m.Pulse, m.Shade = -1, -1, -1, -1 }, []string{"breath", "shake", "pulse", "shade"}},
+		{"out of range", func(m *Motion) { m.Breath, m.Shake, m.Pulse = 51, 11, 101 }, []string{"breath", "shake", "pulse"}},
+		{"negative", func(m *Motion) { m.Breath, m.Shake, m.Pulse = -1, -1, -1 }, []string{"breath", "shake", "pulse"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -141,22 +137,24 @@ func TestValidate(t *testing.T) {
 	}
 }
 
-// shifting is steady with a shade, so the two only differ in brightness per
-// image.
-func TestShiftingIsSteadyWithShade(t *testing.T) {
-	steady, _ := Get("steady")
-	shifting, _ := Get("shifting")
-	if shifting.Shade != 15 {
-		t.Errorf("shifting shade = %g, want 15", shifting.Shade)
-	}
-	shifting.Name, shifting.Description, shifting.Shade = steady.Name, steady.Description, 0
-	if shifting != steady {
-		t.Errorf("shifting should be steady plus a shade:\n%+v\n%+v", shifting, steady)
-	}
-	for _, name := range Names() {
-		if m, _ := Get(name); name != "shifting" && m.Shade != 0 {
-			t.Errorf("%s has a shade; only shifting should", name)
+// The built-in motions that only added a shade, flip or reframe are now
+// variations, and asking for them as motions says so.
+func TestMoved(t *testing.T) {
+	for _, name := range []string{"shifting", "scattered"} {
+		if _, ok := Get(name); ok {
+			t.Errorf("%s is still a built-in motion", name)
 		}
+		err := Moved(name)
+		if err == nil || !strings.Contains(err.Error(), "variation") || !strings.Contains(err.Error(), Default) {
+			t.Errorf("Moved(%q) = %v", name, err)
+		}
+	}
+	if err := Moved("steady"); err != nil {
+		t.Errorf("Moved(steady) = %v", err)
+	}
+	err := MovedDialsError("glitchy", []string{"shade", "flip"})
+	if !strings.Contains(err.Error(), "shade, flip") || !strings.Contains(err.Error(), "variations:") {
+		t.Errorf("MovedDialsError = %v", err)
 	}
 }
 
@@ -169,65 +167,11 @@ func TestBuiltInsShowEveryDial(t *testing.T) {
 		"strong shake": func(m Motion) bool { return m.Shake >= 1 },
 		"hard pulse":   func(m Motion) bool { return m.Pulse >= 10 },
 		"fast pulse":   func(m Motion) bool { return m.PulseBeats <= 1 },
-		"shade":        func(m Motion) bool { return m.Shade >= 10 },
-		"flip":         func(m Motion) bool { return m.Flip >= 25 },
-		"reframe":      func(m Motion) bool { return m.Reframe >= 50 },
 	}
 	for what, ok := range stars {
 		if !slices.ContainsFunc(Names(), func(n string) bool { m, _ := Get(n); return ok(m) }) {
 			t.Errorf("no built-in motion shows off %s", what)
 		}
-	}
-}
-
-func TestVarietyOff(t *testing.T) {
-	still, _ := Get("still")
-	s := still.Variety(7)
-	if s.On() {
-		t.Error("a motion without shade should give a Variety that is off")
-	}
-	if got := s.Gain(3, 0); got != 1 {
-		t.Errorf("Gain with no shade = %v, want 1", got)
-	}
-	if (Variety{}).On() {
-		t.Error("the zero Variety should be off")
-	}
-}
-
-func TestVarietyGains(t *testing.T) {
-	m, _ := Get("shifting") // 15%
-	s := m.Variety(42)
-	if !s.On() {
-		t.Fatal("shifting should shade")
-	}
-	for _, period := range []int{0, 1, 2, 3, 7, 24, 100} {
-		n := 50
-		if period > 0 {
-			n = 2 * period
-		}
-		var lighter, darker bool
-		for i := -n; i < n; i++ {
-			g := s.Gain(i, period)
-			if g < 0.85 || g > 1.15 {
-				t.Fatalf("period %d, gain %d = %v, outside 1±15%%", period, i, g)
-			}
-			lighter, darker = lighter || g > 1, darker || g < 1
-			if g != s.Gain(i, period) {
-				t.Fatalf("period %d: gain %d is not repeatable", period, i)
-			}
-			if period > 0 && s.Gain(i+period, period) != g {
-				t.Fatalf("period %d: gain %d does not repeat", period, i)
-			}
-		}
-		if (period == 0 || period >= 24) && (!lighter || !darker) {
-			t.Errorf("period %d: want both lighter and darker shades", period)
-		}
-	}
-	if s.Gain(0, 0) == m.Variety(43).Gain(0, 0) {
-		t.Error("a different seed should give different shades")
-	}
-	if s.Gain(0, 0) == s.Gain(1, 0) {
-		t.Error("consecutive appearances got the same shade")
 	}
 }
 

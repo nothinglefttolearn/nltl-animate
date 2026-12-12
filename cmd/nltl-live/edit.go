@@ -14,26 +14,27 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/setedit"
+	"github.com/nothinglefttolearn/nltl-animate/internal/variation"
 )
 
 func editCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "edit [set.yaml]",
-		Short: "Make or change a Set with forms: its scenes, custom grades and motions, and settings",
+		Short: "Make or change a Set with forms: its scenes, custom grades, motions and variations, and settings",
 		Long: `Makes or changes a Set with forms, in the folder of the gig: put a folder of
 images there for each kind of picture, then run it. Each scene takes its
 images from one or more of those folders (every image in them), or from
 images beside the Set.
 
 From the list of scenes you can add, change, copy, move, remove and preview
-scenes, make and change custom grades and motions, and change the Set's
-settings. A preview is a few silent bars of a scene, as play draws it, that
+scenes, make and change custom grades, motions and variations, and change
+the Set's settings. A preview is a few silent bars of a scene, as play draws it, that
 opens in your video player (it needs ffmpeg).
 
 Nothing is written until you save, and a Set that check would refuse isn't
-saved. The Set is set.yaml unless you name another file. Custom grades and
-motions go in the config file the Set names (nltl.yaml beside it, made with
-the first one). Comments and the order of keys are kept, and only what
+saved. The Set is set.yaml unless you name another file. Custom grades,
+motions and variations go in the config file the Set names (nltl.yaml
+beside it, made with the first one). Comments and the order of keys are kept, and only what
 differs from the defaults is written.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -62,7 +63,7 @@ type prompter interface {
 	// Scene asks for a scene's essentials, its layout's settings and,
 	// if wanted, the rest.
 	Scene(f sceneForm) error
-	// CustomHead asks what a custom grade or motion builds on, its name and
+	// CustomHead asks what a custom grade, motion or variation builds on, its name and
 	// description; CustomDials asks for its dials.
 	CustomHead(c *setedit.Custom, bases []setedit.Choice, isNew bool) error
 	CustomDials(c *setedit.Custom) error
@@ -70,18 +71,19 @@ type prompter interface {
 
 // sceneForm is what the scene form needs.
 type sceneForm struct {
-	scene   *setedit.Scene
-	self    int // its index, or -1 for a new scene
-	sources []setedit.Source
-	grades  []setedit.Choice
-	motions []setedit.Choice
+	scene      *setedit.Scene
+	self       int // its index, or -1 for a new scene
+	sources    []setedit.Source
+	grades     []setedit.Choice
+	motions    []setedit.Choice
+	variations []setedit.Choice
 	// nameTaken reports whether another scene has the name; uniqueName is a
 	// free name like it.
 	nameTaken  func(string) bool
 	uniqueName func(string) string
 }
 
-// newOne in a grade or motion list means "make a new one".
+// newOne in a grade, motion or variation list means "make a new one".
 const newOne = "+new"
 
 // newPrompter is the prompter edit uses; tests replace it.
@@ -140,7 +142,7 @@ func runEdit(out io.Writer, path string, p prompter) error {
 		s.say("This Set has problems; it can't be saved until they're fixed:\n%v", err)
 	}
 	if e.ConfigShared() {
-		s.say("Custom grades and motions are in %s, outside this folder: other Sets may use them too.", e.ConfigPath())
+		s.say("Custom grades, motions and variations are in %s, outside this folder: other Sets may use them too.", e.ConfigPath())
 	}
 	sources, err := setedit.Sources(e.Dir())
 	if err != nil {
@@ -189,7 +191,7 @@ func (s *session) menu() error {
 		}
 		opts = append(opts,
 			option{"Add scene", "add"},
-			option{"Grades & motions", "customs"},
+			option{"Grades, motions & variations", "customs"},
 			option{"Set settings", "settings"},
 			option{"Save", "save"},
 			option{"Quit", "quit"})
@@ -242,13 +244,17 @@ func (s *session) menu() error {
 }
 
 // sceneLine is a scene in one line: name, layout, images, grade, motion,
-// bars.
+// variation (unless plain), bars.
 func sceneLine(sc setedit.Scene) string {
 	images := strings.Join(sc.Images, " ")
 	if len(images) > 40 {
 		images = images[:39] + "…"
 	}
-	return fmt.Sprintf("%-16s %s · %s · %s · %s · %d bars", sc.Name, sc.Layout, images, sc.Grade, sc.Motion, sc.Bars)
+	look := sc.Grade + " · " + sc.Motion
+	if sc.Variation != "" && sc.Variation != variation.Default {
+		look += " · " + sc.Variation
+	}
+	return fmt.Sprintf("%-16s %s · %s · %s · %d bars", sc.Name, sc.Layout, images, look, sc.Bars)
 }
 
 func (s *session) save() bool {
@@ -332,6 +338,7 @@ func (s *session) editScene(i int, sc setedit.Scene) error {
 		f := sceneForm{
 			scene: &sc, self: i, sources: sources,
 			grades: s.e.Choices(setedit.Grades), motions: s.e.Choices(setedit.Motions),
+			variations: s.e.Choices(setedit.Variations),
 			nameTaken:  func(n string) bool { return s.e.NameTaken(n, i) },
 			uniqueName: s.e.UniqueName,
 		}
@@ -355,6 +362,14 @@ func (s *session) editScene(i int, sc setedit.Scene) error {
 				return err
 			} else if ok {
 				sc.Motion = name
+			}
+		}
+		if sc.Variation == newOne {
+			sc.Variation = before.Variation
+			if name, ok, err := s.newCustom(setedit.Variations, before.Variation, &sc, i); err != nil {
+				return err
+			} else if ok {
+				sc.Variation = name
 			}
 		}
 
@@ -404,7 +419,7 @@ func (s *session) sceneNext(i int, sc setedit.Scene) (bool, error) {
 	}
 }
 
-// preview renders sc, as scene i, with ed's grades and motions, and opens
+// preview renders sc, as scene i, with ed's grades, motions and variations, and opens
 // it.
 func (s *session) preview(ed *setedit.Editor, sc setedit.Scene, i int) {
 	out := setedit.PreviewFile()
@@ -422,20 +437,21 @@ func (s *session) preview(ed *setedit.Editor, sc setedit.Scene, i int) {
 	}
 }
 
-// customs is the "Grades & motions" screen.
+// customs is the "Grades, motions & variations" screen.
 func (s *session) customs() error {
 	for {
 		var opts []option
-		for _, k := range []setedit.Kind{setedit.Grades, setedit.Motions} {
+		for _, k := range setedit.Kinds {
 			customs, err := s.e.Customs(k)
 			if err != nil {
 				s.say("%v", err)
 			}
 			for _, c := range customs {
-				opts = append(opts, option{fmt.Sprintf("%-6s  %-14s %s", k, c.Name, k.Summary(c.Values)), string(k) + ":" + c.Name})
+				opts = append(opts, option{fmt.Sprintf("%-9s  %-14s %s", k, c.Name, k.Summary(c.Values)), string(k) + ":" + c.Name})
 			}
 		}
-		opts = append(opts, option{"New grade", "new:grade"}, option{"New motion", "new:motion"}, option{"Back", "back"})
+		opts = append(opts, option{"New grade", "new:grade"}, option{"New motion", "new:motion"},
+			option{"New variation", "new:variation"}, option{"Back", "back"})
 		desc := "No custom ones yet: they'll go in " + setedit.DefaultConfigFile + " beside the Set."
 		if p := s.e.ConfigPath(); p != "" {
 			desc = "In " + p
@@ -443,7 +459,7 @@ func (s *session) customs() error {
 				desc += ", outside this folder: other Sets may use these too"
 			}
 		}
-		k, err := s.p.Choose("Grades & motions", desc, opts)
+		k, err := s.p.Choose("Grades, motions & variations", desc, opts)
 		switch {
 		case aborted(err) || k == "back":
 			return nil
@@ -621,7 +637,8 @@ func (s *session) previewCustom(c setedit.Custom, name string, ctx *setedit.Scen
 	default:
 		i = -1
 		for j, o := range try.Scenes() {
-			if (c.Kind == setedit.Grades && o.Grade == c.Name) || (c.Kind == setedit.Motions && o.Motion == c.Name) {
+			if (c.Kind == setedit.Grades && o.Grade == c.Name) || (c.Kind == setedit.Motions && o.Motion == c.Name) ||
+				(c.Kind == setedit.Variations && o.Variation == c.Name) {
 				sc, i = o, j
 				break
 			}
@@ -637,9 +654,12 @@ func (s *session) previewCustom(c setedit.Custom, name string, ctx *setedit.Scen
 			i = len(try.Scenes())
 		}
 	}
-	if c.Kind == setedit.Grades {
+	switch c.Kind {
+	case setedit.Grades:
 		sc.Grade = strings.TrimSpace(c.Name)
-	} else {
+	case setedit.Variations:
+		sc.Variation = strings.TrimSpace(c.Name)
+	default:
 		sc.Motion = strings.TrimSpace(c.Name)
 	}
 	s.preview(try, sc, i)
