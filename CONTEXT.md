@@ -78,7 +78,7 @@ _Avoid_: Preset, look, style, filter
 
 ### Live
 
-Terms for `nltl-live`, the live tool (proposed; see [docs/live.md](docs/live.md)).
+Terms for `nltl-live`, the live tool (see [docs/live.md](docs/live.md)).
 
 **Set**:
 What is prepared for one gig: an ordered list of scenes plus settings for the whole set, such as the tempo range and the crossfade length. One YAML file. nltl-live plays it; nltl-animate's `set` renders it to a video.
