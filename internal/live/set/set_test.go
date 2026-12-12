@@ -180,11 +180,14 @@ func TestLoadErrors(t *testing.T) {
 		{"text:\n  every_bars: 8\n" + scene, []string{"text: words are required"}},
 		{"text:\n  words: X\n  bars: 8\n  every_bars: 8\n" + scene, []string{"fewer than every_bars"}},
 		{"scenes:\n  - name: one\n    images: [missing/*.png]\n    grade: sepia\n    motion: wobble\n    layout: tiled\n    fit: stretch\n",
-			[]string{`scene "one": bars is required`, `nothing matches "missing/*.png"`, `unknown grade "sepia"`, `unknown motion "wobble"`, "layout must be single, grid, train or layers", "fit must be"}},
+			[]string{`scene "one": bars is required`, `nothing matches "missing/*.png"`, `unknown grade "sepia"`, `unknown motion "wobble"`, "layout must be single, grid, patchwork, train or layers", "fit must be"}},
 		{"scenes:\n  - layout: grid\n    images: [a.png]\n    bars: 8\n    n: 13\n    tiles: some\n    copies: 4\n",
 			[]string{"scene 1: n must be between 1 and 12", "tiles must be same or mixed", "copies is only for the train layout"}},
 		{"scenes:\n  - layout: train\n    images: [a.png]\n    bars: 8\n    beats: 0\n    fog: 2\n    fov: 5\n    fit: contain\n    n: 2\n",
-			[]string{"scene 1: images: decoding", "scene 1: beats must be more than 0", "fog must be between 0 and 1", "fov must be between", "fit is not for train", "n is only for the grid layout"}},
+			[]string{"scene 1: images: decoding", "scene 1: beats must be more than 0", "fog must be between 0 and 1", "fov must be between", "fit is not for train", "n is only for the grid and patchwork layouts"}},
+		{"scenes:\n  - layout: patchwork\n    images: [a.png]\n    bars: 8\n    n: 40\n    uneven: 120\n    patches: some\n    fit: contain\n    tiles: mixed\n",
+			[]string{"scene 1: n must be between 2 and 32", "uneven must be between 0 and 100", "patches must be same or mixed", "fit is not for patchwork", "tiles is only for the grid layout"}},
+		{scene + "    patches: mixed\n    uneven: 3\n", []string{"patches is only for the patchwork layout", "uneven is only for the patchwork layout"}},
 		{"scenes:\n  - images: [a.png]\n    bars: 8\n    spread: 2\n    hold_beats: 0\n    crossfade_beats: -1\n",
 			[]string{"scene 1: spread", "hold_beats", "crossfade_beats"}},
 		{scene + "  - name: one\n    images: [a.png]\n    bars: 8\n", []string{"used twice"}},
@@ -273,8 +276,36 @@ func TestLoadGridAndTrain(t *testing.T) {
 			t.Errorf("Live(%q) = %v", s.Scenes[i].Layout, got)
 		}
 	}
-	if !Live(Single) || !Live(Layers) {
-		t.Error("single and layers play live")
+	if !Live(Single) || !Live(Layers) || !Live(Patchwork) {
+		t.Error("single, layers and patchwork play live")
+	}
+}
+
+func TestLoadPatchwork(t *testing.T) {
+	dir := setDir(t, map[string]string{"a.png": png(t, 4, 2), "b.png": png(t, 3, 3), "s.yaml": `scenes:
+  - name: patches
+    layout: patchwork
+    images: [a.png, b.png]
+    n: 12
+    uneven: 80
+    patches: mixed
+    bars: 8
+  - name: one-image-mixed
+    layout: patchwork
+    images: [a.png]
+    patches: mixed
+    bars: 8
+`})
+	s, err := Load(filepath.Join(dir, "s.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sc := s.Scenes[0]; sc.Layout != Patchwork || sc.PatchN != 12 || sc.Uneven != 80 || sc.Patches != Mixed {
+		t.Errorf("patchwork: %+v", sc)
+	}
+	sc := s.Scenes[1]
+	if sc.PatchN != layout.DefaultPatches || sc.Uneven != layout.DefaultUneven || sc.Patches != Same {
+		t.Errorf("patchwork defaults, one image: n %d, uneven %g, patches %q", sc.PatchN, sc.Uneven, sc.Patches)
 	}
 }
 

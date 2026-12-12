@@ -27,10 +27,11 @@ var imageExts = map[string]bool{
 
 // Layout names match the CLI subcommands ("single" is the root command).
 const (
-	LayoutSingle = "single"
-	LayoutGrid   = "grid"
-	LayoutTrain  = "train"
-	LayoutLayers = "layers"
+	LayoutSingle    = "single"
+	LayoutGrid      = "grid"
+	LayoutPatchwork = "patchwork"
+	LayoutTrain     = "train"
+	LayoutLayers    = "layers"
 )
 
 // Choices holds what the user picked in the form.
@@ -45,6 +46,8 @@ type Choices struct {
 	NoBPM      bool // "disable": no tempo, nothing follows the beat
 	GridN      int
 	Tiles      string // grid with several images: "same" or "mixed"
+	PatchN     int
+	Patches    string // patchwork with several images: "same" or "mixed"
 	OutputDir  string // empty: next to the audio file, or the first image
 	Preview    bool   // render a preview first (see AfterPreview)
 }
@@ -61,6 +64,8 @@ type Defaults struct {
 	NoBPM         bool
 	GridN         int
 	Tiles         string
+	PatchN        int
+	Patches       string
 	OutputDir     string // from --output-dir or outdir.EnvVar
 	CustomGrades  []grade.Grade
 	CustomMotions []motion.Motion
@@ -90,6 +95,8 @@ func Run(d Defaults) (*Choices, error) {
 		imagePaths []string
 		tiles      = orFirst(d.Tiles, []string{"same", "mixed"})
 		gridStr    = strconv.Itoa(max(1, d.GridN))
+		patches    = orFirst(d.Patches, []string{"same", "mixed"})
+		patchStr   = strconv.Itoa(max(layout.MinPatches, d.PatchN))
 		gradeName  = d.GradeName
 		motionName = d.MotionName
 		bpmStr     = bpmField(d.BPM, d.NoBPM)
@@ -105,6 +112,7 @@ func Run(d Defaults) (*Choices, error) {
 	if p := d.Previous; p != nil {
 		layoutName, audioPath, imagePaths = p.Layout, p.AudioPath, p.ImagePaths
 		tiles, gridStr = p.Tiles, strconv.Itoa(p.GridN)
+		patches, patchStr = p.Patches, strconv.Itoa(p.PatchN)
 		gradeName, motionName = p.GradeName, p.MotionName
 		outputDir, preview = p.OutputDir, p.Preview
 		bpmStr = bpmField(p.BPM, p.NoBPM)
@@ -146,6 +154,22 @@ func Run(d Defaults) (*Choices, error) {
 				).
 				Value(&tiles),
 		).WithHideFunc(func() bool { return layoutName != LayoutGrid || len(imagePaths) < 2 }),
+		huh.NewGroup(
+			huh.NewInput().
+				Title("Patches").
+				Description(fmt.Sprintf("how many, %d–%d", layout.MinPatches, layout.MaxPatches)).
+				Validate(validatePatchN).
+				Value(&patchStr),
+		).WithHideFunc(isNot(LayoutPatchwork)),
+		huh.NewGroup(
+			huh.NewSelect[string]().
+				Title("Patches show").
+				Options(
+					huh.NewOption("same    every patch shows the same image, switching together", "same"),
+					huh.NewOption("mixed   a different image in each patch, each switching on its own", "mixed"),
+				).
+				Value(&patches),
+		).WithHideFunc(func() bool { return layoutName != LayoutPatchwork || len(imagePaths) < 2 }),
 		lookGroup(d, &gradeName, &motionName),
 		huh.NewGroup(
 			huh.NewInput().
@@ -194,6 +218,7 @@ func Run(d Defaults) (*Choices, error) {
 
 	bpm, autoBPM, noBPM := parseBPM(bpmStr, audioPath != "")
 	gridN, _ := strconv.Atoi(gridStr)
+	patchN, _ := strconv.Atoi(patchStr)
 
 	return &Choices{
 		Layout:     layoutName,
@@ -206,6 +231,8 @@ func Run(d Defaults) (*Choices, error) {
 		NoBPM:      noBPM,
 		GridN:      gridN,
 		Tiles:      tiles,
+		PatchN:     patchN,
+		Patches:    patches,
 		OutputDir:  strings.TrimSpace(outputDir),
 		Preview:    preview,
 	}, nil
@@ -321,16 +348,25 @@ func validateOutputDir(s string) error {
 // layoutOptions lists the layouts.
 func layoutOptions() []huh.Option[string] {
 	return []huh.Option[string]{
-		huh.NewOption("single   the image filling the frame (several: switching between them)", LayoutSingle),
-		huh.NewOption("grid     the image tiled N×N", LayoutGrid),
-		huh.NewOption("train    copies fly past on the left", LayoutTrain),
-		huh.NewOption("layers   the images stacked, each moving on its own", LayoutLayers),
+		huh.NewOption("single     the image filling the frame (several: switching between them)", LayoutSingle),
+		huh.NewOption("grid       the image tiled N×N", LayoutGrid),
+		huh.NewOption("patchwork  rectangles of every size, each filled by an image", LayoutPatchwork),
+		huh.NewOption("train      copies fly past on the left", LayoutTrain),
+		huh.NewOption("layers     the images stacked, each moving on its own", LayoutLayers),
 	}
 }
 
 func validateImages(paths []string) error {
 	if len(paths) < 1 {
 		return errors.New("pick at least 1 image")
+	}
+	return nil
+}
+
+func validatePatchN(s string) error {
+	n, err := strconv.Atoi(s)
+	if err != nil || n < layout.MinPatches || n > layout.MaxPatches {
+		return fmt.Errorf("enter a number from %d to %d", layout.MinPatches, layout.MaxPatches)
 	}
 	return nil
 }

@@ -26,8 +26,9 @@ import (
 type Assets struct {
 	W, H int
 	// Images[scene][i] is scene's image i, fitted to W x H (single,
-	// layers), to a tile (grid), or in its own shape no taller than a car
-	// ever is (train).
+	// layers), to a tile (grid), as a W x H sheet with the image
+	// cover-cropped to each patch (patchwork: layout.PatchworkSheet), or in
+	// its own shape no taller than a car ever is (train).
 	Images [][]*image.RGBA
 	// Mips[scene][i] is a train's image i at every size down to about 16
 	// pixels tall, halving, largest (Images[scene][i]) first; nil for the
@@ -190,13 +191,17 @@ func load(s *set.Set, w, h int, font *sfnt.Font, first int, to Loaded) error {
 }
 
 // fit is img as sc draws it on a w x h output: fitted to the output, or to
-// a grid's tile, or a train's car no taller than it is ever drawn (where
-// it passes closest).
+// a grid's tile, or to each of a patchwork's patches, or a train's car no
+// taller than it is ever drawn (where it passes closest).
 func fit(sc set.Scene, img image.Image, w, h int) (*image.RGBA, error) {
 	tw, th := w, h
 	switch sc.Layout {
 	case set.Grid:
 		tw, th = max(1, w/sc.GridN), max(1, h/sc.GridN)
+	case set.Patchwork:
+		// The cuts as the scene's player works them out for this size.
+		patches := layout.Patches(sc.PatchN, sc.Uneven, float64(w)/float64(h), sc.Seed)
+		return layout.PatchworkSheet(img, patches, w, h), nil
 	case set.Train:
 		track, err := layout.NewTrainTrack(sc.Aspects, w, h, sc.Train)
 		if err != nil {

@@ -78,20 +78,26 @@ func FreeMotion(m motion.Motion) motion.Motion {
 // Layer is one image drawn in a frame: which of the scene's images, where
 // (a reframe draws it larger, and a flip mirrored), how opaque, and its
 // shade (a gain on its brightness, 1 for none). Clip, if not nil, is the
-// only part of the output it may cover: a grid's tile, a train's car.
+// only part of the output it may cover: a grid's tile, a train's car, a
+// patch. Part, if not nil, is the part of the image drawn, as fractions of
+// it, its edges rounded to the image's pixels (Patch.Rect): a patch's
+// rectangle of its image's sheet (layout.PatchworkSheet). The Quad is then
+// where that part goes.
 type Layer struct {
 	Image int
 	Quad  Quad
 	Alpha float64
 	Gain  float64
 	Clip  *Rect
+	Part  *layout.Patch
 }
 
 // Quad is where an image's corners go, in output pixels: its top-left
 // corner and size, and whether it is mirrored left to right (FlipX) or
-// upside down (FlipY) within that rectangle. The whole image goes there,
-// whatever its size: single and layers fit their images to the output
-// first, grid to a tile, and train keeps their shapes.
+// upside down (FlipY) within that rectangle. The whole image (or its
+// Layer.Part) goes there, whatever its size: single and layers fit their
+// images to the output first, grid to a tile, patchwork each part to its
+// patch, and train keeps their shapes.
 type Quad struct {
 	Left, Top, Width, Height float64
 	FlipX, FlipY             bool
@@ -125,15 +131,19 @@ type Frame struct {
 // Player plays one start of a scene, advancing its oscillators with the
 // clock. A scene that comes round again gets a new Player.
 type Player struct {
-	scene    set.Scene
-	osc      Oscillators
-	variety  motion.Variety
-	order    *order
-	tiles    *tiles
-	track    *layout.TrainTrack
-	start    float64
-	lastBeat float64
-	started  bool
+	scene   set.Scene
+	osc     Oscillators
+	variety motion.Variety
+	order   *order
+	tiles   *tiles
+	track   *layout.TrainTrack
+	// patches is a patchwork's cuts, worked out for a patchW x patchH
+	// output as the scene's images were (assets.Load).
+	patches        []layout.Patch
+	patchW, patchH int
+	start          float64
+	lastBeat       float64
+	started        bool
 	// intensity scales the motion's strengths (1 as designed).
 	intensity float64
 }
@@ -149,6 +159,9 @@ func NewPlayer(sc set.Scene) *Player {
 	}
 	if sc.Layout == set.Grid && sc.Tiles == set.Mixed {
 		p.tiles = &tiles{dealer: layout.NewMosaicDealer(len(sc.Images), sc.GridN*sc.GridN, sc.Seed)}
+	}
+	if sc.Layout == set.Patchwork && sc.Patches == set.Mixed {
+		p.tiles = &tiles{dealer: layout.NewMosaicDealer(len(sc.Images), sc.PatchN, sc.Seed)}
 	}
 	return p
 }
@@ -193,6 +206,8 @@ func (p *Player) Frame(s clock.State, w, h int) Frame {
 		}
 	case set.Grid:
 		f.Layers = p.grid(m, turns, s, w, h)
+	case set.Patchwork:
+		f.Layers = p.patchwork(m, turns, s, w, h)
 	case set.Train:
 		f.Layers = p.train(m.PoseFromTurns(turns, w, h), s.Beat-p.start, w, h)
 	default: // single
@@ -246,6 +261,45 @@ func (p *Player) grid(m motion.Motion, turns motion.Turns, s clock.State, w, h i
 			layers = append(layers, tile(k-1, t, cell))
 		}
 		cur := tile(k, t, cell)
+		cur.Alpha = fade
+		layers = append(layers, cur)
+	}
+	return layers
+}
+
+// patchwork is the patches, row by row: each its image cover-cropped to
+// the patch (its part of the image's sheet), moving with the motion at the
+// patch's size, all in sync, and cut off at its edges. Every patch is its
+// own appearance at every switch, as in layout.Patchwork.
+func (p *Player) patchwork(m motion.Motion, turns motion.Turns, s clock.State, w, h int) []Layer {
+	if p.patches == nil || p.patchW != w || p.patchH != h { // the first frame, or a new size
+		sc := p.scene
+		p.patches = layout.Patches(sc.PatchN, sc.Uneven, float64(w)/float64(h), sc.Seed)
+		p.patchW, p.patchH = w, h
+	}
+	n := len(p.patches)
+	k, fade := p.step(s)
+	patch := func(k, t int) Layer {
+		image := p.order.at(k)
+		if p.tiles != nil {
+			image = p.tiles.at(k)[t]
+		}
+		part := p.patches[t]
+		// Whole pixels, so the patches meet with neither a gap nor an
+		// overlap.
+		r := part.Rect(w, h)
+		cell := Rect{Left: float64(r.Min.X), Top: float64(r.Min.Y), Width: float64(r.Dx()), Height: float64(r.Dy())}
+		pose := m.PoseFromTurns(turns, r.Dx(), r.Dy())
+		l := p.layer(image, k*n+t, placeIn(pose, cell))
+		l.Clip, l.Part = &cell, &part
+		return l
+	}
+	layers := make([]Layer, 0, 2*n)
+	for t := range n {
+		if fade < 1 {
+			layers = append(layers, patch(k-1, t))
+		}
+		cur := patch(k, t)
 		cur.Alpha = fade
 		layers = append(layers, cur)
 	}

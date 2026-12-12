@@ -468,3 +468,90 @@ func carRect(l Layer) Rect {
 	}
 	return Rect{Left: l.Quad.Left, Top: l.Quad.Top, Width: l.Quad.Width, Height: l.Quad.Height}
 }
+
+func patchwork(t *testing.T, motionName string, images, n int, patches string) set.Scene {
+	sc := single(t, motionName, images)
+	sc.Layout, sc.PatchN, sc.Uneven, sc.Patches = set.Patchwork, n, 60, patches
+	return sc
+}
+
+// The patches cover the frame in whole pixels, each clipped to its own
+// rectangle and showing its part of the image's sheet, with the image
+// covering the patch as it moves.
+func TestPatchworkPatches(t *testing.T) {
+	const w, h, n = 1920, 1080, 9
+	sc := patchwork(t, "nervous", 1, n, set.Same)
+	p := NewPlayer(sc)
+	p.Frame(clock.State{}, w, h)
+	f := p.Frame(clock.State{Beat: 1.3}, w, h)
+	if len(f.Layers) != n {
+		t.Fatalf("%d layers, want %d", len(f.Layers), n)
+	}
+	want := layout.Patches(n, sc.Uneven, float64(w)/h, sc.Seed)
+	area := 0.0
+	for i, l := range f.Layers {
+		c := *l.Clip
+		area += c.Width * c.Height
+		r := want[i].Rect(w, h)
+		if c != (Rect{Left: float64(r.Min.X), Top: float64(r.Min.Y), Width: float64(r.Dx()), Height: float64(r.Dy())}) {
+			t.Errorf("patch %d clip %+v, want %v", i, c, r)
+		}
+		if l.Part == nil || *l.Part != want[i] {
+			t.Errorf("patch %d part %v, want %+v", i, l.Part, want[i])
+		}
+		q := l.Quad
+		if q.Left > c.Left || q.Top > c.Top || q.Left+q.Width < c.Left+c.Width || q.Top+q.Height < c.Top+c.Height {
+			t.Errorf("patch %d: an edge shows: %+v in %+v", i, q, c)
+		}
+	}
+	if area != w*h {
+		t.Errorf("patches cover %g px², want %d", area, w*h)
+	}
+}
+
+// Same patches all show single's image for each switch; mixed patches are
+// dealt as nltl-animate's MosaicSequence deals them. Each patch at each
+// switch is its own appearance, as in layout.Patchwork.
+func TestPatchworkImages(t *testing.T) {
+	const n = 5
+	same := NewPlayer(patchwork(t, "shifting", 4, n, set.Same))
+	mixed := NewPlayer(patchwork(t, "shifting", 4, n, set.Mixed))
+	want := layout.MosaicSequence(4, n, 6, 7)
+	seq := layout.Sequence(4, 6, 1, 7)
+	v := get(t, "shifting").Variety(7)
+	for k := range 6 {
+		st := clock.State{Beat: float64(k)*4 + 0.5}
+		for i, l := range same.Frame(st, 64, 36).Layers {
+			if l.Image != seq[k] {
+				t.Errorf("same, switch %d, patch %d: image %d, want %d", k, i, l.Image, seq[k])
+			}
+			if want := v.At(k*n+i, 0).Gain; math.Abs(l.Gain-want) > 1e-12 {
+				t.Errorf("same, switch %d, patch %d: shade %g, want %g", k, i, l.Gain, want)
+			}
+		}
+		var got []int
+		for _, l := range mixed.Frame(st, 64, 36).Layers {
+			got = append(got, l.Image)
+		}
+		if !reflect.DeepEqual(got, want[k]) {
+			t.Errorf("mixed, switch %d: %v, want %v", k, got, want[k])
+		}
+	}
+}
+
+// In free time a switch dissolves in every patch: the patch before under
+// the new one.
+func TestPatchworkDissolves(t *testing.T) {
+	p := NewPlayer(patchwork(t, "steady", 3, 4, set.Mixed))
+	p.Frame(clock.State{}, 64, 36)
+	f := p.Frame(clock.State{Beat: 4.25, FreeWeight: 1, Mode: clock.Free}, 64, 36)
+	if len(f.Layers) != 8 {
+		t.Fatalf("%d layers, want 8", len(f.Layers))
+	}
+	for i := 0; i < 8; i += 2 {
+		under, over := f.Layers[i], f.Layers[i+1]
+		if under.Alpha != 1 || math.Abs(over.Alpha-0.25) > 1e-12 || *under.Clip != *over.Clip || under.Image == over.Image {
+			t.Errorf("patch %d: %+v under %+v", i/2, under, over)
+		}
+	}
+}

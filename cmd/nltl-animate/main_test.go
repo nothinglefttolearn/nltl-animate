@@ -79,6 +79,13 @@ func TestHeadlessCommand(t *testing.T) {
 	grid := base
 	grid.Layout, grid.GridN = layoutGrid, 4
 
+	patchwork := base
+	patchwork.Layout, patchwork.Seed = layoutPatchwork, 5
+
+	patchworkMixed := base
+	patchworkMixed.Layout, patchworkMixed.ImagePaths, patchworkMixed.Seed = layoutPatchwork, []string{"a.png", "b.png"}, 9
+	patchworkMixed.PatchN, patchworkMixed.Patches, patchworkMixed.Uneven = 12, tilesMixed, 80
+
 	train := base
 	train.Layout, train.Train.Copies, train.Train.Vanish, train.BG = layoutTrain, 30, 0.7, "#112233"
 
@@ -92,6 +99,8 @@ func TestHeadlessCommand(t *testing.T) {
 		{"several images", several, "nltl-animate --grade dark --motion gentle --hold 3 --seed 42 a.wav a.png b.png"},
 		{"grid mixed", gridMixed, "nltl-animate grid --grade dark --motion gentle --seed 9 --n 3 --tiles mixed a.wav a.png b.png"},
 		{"grid", grid, "nltl-animate grid --grade dark --motion gentle --n 4 a.wav i.jpg"},
+		{"patchwork", patchwork, "nltl-animate patchwork --grade dark --motion gentle --seed 5 --n 7 a.wav i.jpg"},
+		{"patchwork mixed", patchworkMixed, "nltl-animate patchwork --grade dark --motion gentle --seed 9 --n 12 --patches mixed --uneven 80 a.wav a.png b.png"},
 		{"train only changed flags", train, "nltl-animate train --grade dark --motion gentle --copies 30 --vanish 0.7 --bg #112233 a.wav i.jpg"},
 	}
 	for _, tt := range tests {

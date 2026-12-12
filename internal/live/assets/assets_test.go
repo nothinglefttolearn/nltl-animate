@@ -12,6 +12,7 @@ import (
 	"golang.org/x/image/font/gofont/goregular"
 	"golang.org/x/image/font/sfnt"
 
+	"github.com/nothinglefttolearn/nltl-animate/internal/layout"
 	"github.com/nothinglefttolearn/nltl-animate/internal/live/set"
 )
 
@@ -78,6 +79,25 @@ func TestLoad(t *testing.T) {
 	}
 	if a.Bytes() != 6*160*90*4 {
 		t.Errorf("bytes %d", a.Bytes())
+	}
+}
+
+// A patchwork's images are sheets for its cuts at the output's size, as
+// its player works them out.
+func TestLoadPatchwork(t *testing.T) {
+	dir := t.TempDir()
+	red := writePNG(t, filepath.Join(dir, "red.png"), 40, 40, color.RGBA{255, 0, 0, 255})
+	sc := set.Scene{Name: "p", Layout: set.Patchwork, Images: []string{red}, PatchN: 6, Uneven: 50, Seed: 4, Patches: set.Same}
+	a, err := Load(&set.Set{Scenes: []set.Scene{sc}}, 160, 90, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, _ := os.Open(red)
+	defer func() { _ = src.Close() }()
+	img, _ := png.Decode(src)
+	want := layout.PatchworkSheet(img, layout.Patches(6, 50, 160.0/90, 4), 160, 90)
+	if got := a.Images[0][0]; !got.Bounds().Eq(want.Bounds()) || string(got.Pix) != string(want.Pix) {
+		t.Error("the image isn't the patchwork's sheet")
 	}
 }
 
