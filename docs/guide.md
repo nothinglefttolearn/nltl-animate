@@ -3,7 +3,7 @@
 The full description of what nltl-animate can do. For a quick start, see the [README](../README.md). For every flag and its default, run `nltl-animate --help` or `nltl-animate <layout> --help`.
 
 - [Commands](#commands)
-- [Layouts](#layouts): [switching images](#switching-between-images-single-and-grid), [single](#single), [grid](#grid), [train](#train), [layers](#layers)
+- [Layouts](#layouts): [switching images](#switching-between-images-single-grid-and-patchwork), [single](#single), [grid](#grid), [patchwork](#patchwork), [train](#train), [layers](#layers)
 - [Grades](#grades)
 - [Motions](#motions), [shade](#shade), [flip and reframe](#flip-and-reframe)
 - [Custom grades and motions](#custom-grades-and-motions)
@@ -19,6 +19,7 @@ The full description of what nltl-animate can do. For a quick start, see the [RE
 ```
 nltl-animate       <audio> <image> [image...] [flags]   # single (default layout)
 nltl-animate grid  <audio> <image> [image...] [flags]
+nltl-animate patchwork <audio> <image> [image...] [flags]
 nltl-animate train <audio> <image> [image...] [flags]
 nltl-animate layers <audio> <image> [image...] [flags]
 nltl-animate --no-audio <image> [image...] [flags]      # silent loop, any layout
@@ -32,9 +33,9 @@ nltl-animate motions                                    # list motions and their
 
 ## Layouts
 
-Every layout takes one or more images, and every layout gets the grade and the motion. Single and grid switch between several images over time; train puts a different image in each car; layers shows them all at once, stacked.
+Every layout takes one or more images, and every layout gets the grade and the motion. Single, grid and patchwork switch between several images over time; train puts a different image in each car; layers shows them all at once, stacked.
 
-### Switching between images (single and grid)
+### Switching between images (single, grid and patchwork)
 
 With several images, the clip jumps to a random image (never the same one twice in a row) every beat. Change the rate with `--hold` (frames) or `--hold-beats` (beats):
 
@@ -44,7 +45,7 @@ nltl-animate --hold 1 demo.wav frames/*.png                         # every fram
 nltl-animate --bpm 140 --hold-beats 0.25 demo.wav frames/*.png      # every 16th note
 ```
 
-The sequence is random but reproducible: each render prints its `--seed`, and passing the same seed gives the same clip. Images are cover-cropped to the output (or tile) size; each one uses about `width × height × 4` bytes of memory (about 4.7 MB at 1080×1080).
+The sequence is random but reproducible: each render prints its `--seed`, and passing the same seed gives the same clip. Images are cover-cropped to the output (or tile, or patch) size; each one uses about `width × height × 4` bytes of memory (about 4.7 MB at 1080×1080).
 
 ### single
 
@@ -71,6 +72,27 @@ nltl-animate grid --n 3 --tiles mixed --bpm 138 demo.wav frames/*.png    # a dif
 ```
 
 <img src="examples/grid.gif" width="240" alt="A 3×3 grid of tiles, each switching to a different image on every beat">
+
+### patchwork
+
+The frame cut into patches: rectangles of different sizes and shapes that fit together with no gaps, like a comic page. The frame is cut in two, then the pieces are cut again, until there are `--n` patches (default 7, from 2 to 32). Each patch shows its image cropped to fill it, so a tall thin patch shows a strip from the middle of the image and a large one nearly all of it. With one image, the same picture appears in every patch, each time at a different scale.
+
+`--uneven` (0 to 100, default 50) sets how different the patches are: `0` makes them as even as the count allows, `100` gives a few large patches and several small ones. However uneven, no patch is ever a thin sliver. The cuts stay put for the whole clip; `--seed` picks them, along with the image order.
+
+The motion's breath and shake move every patch inside its own edges, at its own size, all in sync, so a large patch moves further than a small one. The pulse and grade are applied once over the whole frame, and with a shade, flip or reframe every patch gets its own at every switch.
+
+With several images, `--patches` spreads them as `--tiles` does in a grid:
+
+- `--patches same` (default): every patch shows the same image and they all switch together.
+- `--patches mixed`: each patch shows a different image and follows its own random sequence, all switching at the same moments.
+
+```bash
+nltl-animate patchwork --bpm 138 demo.wav cover.jpg                              # one image, 7 patches
+nltl-animate patchwork --n 12 --uneven 90 --bpm 138 demo.wav cover.jpg
+nltl-animate patchwork --patches mixed --bpm 138 demo.wav frames/*.png           # a different image per patch
+```
+
+<img src="examples/patchwork.gif" width="240" alt="The frame cut into rectangles of different sizes, each showing the same image cropped to fit, some lighter, darker or mirrored, changing on every beat">
 
 ### train
 
@@ -170,7 +192,7 @@ At 138 BPM with `breath_beats: 8`, the breath completes one cycle every ~3.5 sec
 
 ### Shade
 
-With a shade, every image shown is a little lighter or darker than the original, picked at random: each switch in single, each tile at each switch in grid (even with `--tiles same` or a single image), each car of the train for its whole trip, and each layer of layers for the whole clip. The image's colors don't change, only its brightness, and it stays that way while the image is on screen. At `shade: 15`, each image is somewhere between 15% darker and 15% lighter. A single image with a shade switches like several images do, every beat with `--bpm` or as set by `--hold`/`--hold-beats`. The shades follow `--seed`.
+With a shade, every image shown is a little lighter or darker than the original, picked at random: each switch in single, each tile at each switch in grid (even with `--tiles same` or a single image), each patch at each switch in patchwork, each car of the train for its whole trip, and each layer of layers for the whole clip. The image's colors don't change, only its brightness, and it stays that way while the image is on screen. At `shade: 15`, each image is somewhere between 15% darker and 15% lighter. A single image with a shade switches like several images do, every beat with `--bpm` or as set by `--hold`/`--hold-beats`. The shades follow `--seed`.
 
 ```bash
 nltl-animate grid --n 3 --motion shifting --bpm 120 demo.wav cover.png
@@ -180,7 +202,7 @@ nltl-animate grid --n 3 --motion shifting --bpm 120 demo.wav cover.png
 
 ### Flip and reframe
 
-Like the shade, these make every image shown different from the last, so a few images go a lot further. They change the same things the shade does: each switch in single, each tile at each switch in grid, each car of the train, and each layer of layers. A single image with a flip or reframe switches like several images do.
+Like the shade, these make every image shown different from the last, so a few images go a lot further. They change the same things the shade does: each switch in single, each tile at each switch in grid, each patch at each switch in patchwork, each car of the train, and each layer of layers. A single image with a flip or reframe switches like several images do.
 
 - **Flip**: the chance that an image shown is mirrored left to right, turned upside down, or both (half way round), each equally likely. At `flip: 100` every image is one of the three; at `flip: 50`, half of them. Text and faces read backwards when mirrored, which can be part of the look.
 - **Reframe**: each image shown is a random part of it, closer up, filling the picture: anywhere from the whole image to `1 + reframe/100` times closer. At `reframe: 100`, up to twice as close. The images are fitted to the frame first, so the closest views are softer.
@@ -238,8 +260,8 @@ Detection is built in (no extra tools beyond ffmpeg) and gives a whole-number BP
 
 With `--no-audio` there is no audio file: every argument is an image, and the output is a silent clip that loops seamlessly when played on repeat. It works with every layout, saved next to the first image.
 
-- **Several images (single, grid):** the clip is one pass through the images. They are shuffled once (by `--seed`) and each is shown once, for `--hold`/`--hold-beats`, so playing it on repeat shows the same sequence over and over, with the loop point falling exactly on an image switch. With `--tiles mixed` there is one step per image, and every tile also changes image at the loop point.
-- **One image (single, grid):** 3 seconds, long enough for the motion's breath and shake to read as movement. With a shade, flip or reframe, it is rounded up to whole switches.
+- **Several images (single, grid, patchwork):** the clip is one pass through the images. They are shuffled once (by `--seed`) and each is shown once, for `--hold`/`--hold-beats`, so playing it on repeat shows the same sequence over and over, with the loop point falling exactly on an image switch. With `--tiles mixed` (or `--patches mixed`) there is one step per image, and every tile (or patch) also changes image at the loop point.
+- **One image (single, grid, patchwork):** 3 seconds, long enough for the motion's breath and shake to read as movement. With a shade, flip or reframe, it is rounded up to whole switches.
 - **layers:** 3 seconds, like one image.
 - **train:** as long as it takes one car per image to pass (at least 3 seconds with one image), so the loop is one pass of the shuffled order. The speed is nudged slightly so that is a whole number of frames, and the last frame leads straight back into the first.
 
@@ -253,7 +275,7 @@ nltl-animate grid --no-audio --n 3 --tiles mixed --hold 10 frames/*.png
 
 ## Interactive mode
 
-Run `nltl-animate` with no arguments in a folder with your audio and images, and a form asks for everything: layout, audio (or a silent loop), images, grid settings, grade, motion and BPM. Flags you pass (such as `--grade` or `--config`) fill in the starting values, and custom grades and motions from `--config` are listed alongside the built-ins. As you move through the grade and motion lists, the dial values of the highlighted one are shown below the list.
+Run `nltl-animate` with no arguments in a folder with your audio and images, and a form asks for everything: layout, audio (or a silent loop), images, grid or patchwork settings, grade, motion and BPM. Flags you pass (such as `--grade` or `--config`) fill in the starting values, and custom grades and motions from `--config` are listed alongside the built-ins. As you move through the grade and motion lists, the dial values of the highlighted one are shown below the list.
 
 The last page asks for the output directory, pre-filled from `--output-dir` or `$NLTL_ANIMATE_OUTPUT_DIR` (blank saves next to the input; a directory that doesn't exist is caught right there), and whether to preview first.
 
@@ -277,6 +299,7 @@ Output files are saved in `--output-dir` (`-o`), or else in `$NLTL_ANIMATE_OUTPU
 nltl_animate_single_audio_20261117-215301.mp4
 nltl_animate_cycle_audio_preview_20261117-215301.mp4        # single with several images, --preview
 nltl_animate_grid3_mixed_loop_noaudio_20261117-215301.mp4   # grid --tiles mixed --no-audio
+nltl_animate_patchwork7_audio_20261117-215301.mp4           # patchwork with 7 patches
 ```
 
 If the file already exists (two renders in the same second), you are asked before it is replaced. Without a terminal to ask on, the render stops instead, unless you pass `--overwrite`. Add `--verbose` (`-v`) to see ffmpeg's output while rendering.
@@ -294,7 +317,7 @@ nltl-animate set --length 90s --size 1280x720 mix.wav gig.yaml
 
 - **Tempo.** Without `--bpm`, the beat is followed as nltl-live follows it. The scenes move freely until the tracker is sure of the beat, usually within the first few bars, then lock to it, and go free again through breakdowns. `--bpm` locks to a fixed tempo from the first frame, with bar one on the first beat.
 - **Length.** The video lasts as long as the audio. `--length` shortens it. With `--no-audio`, it lasts one pass through the scenes (until the first comes round again, or until the last has played its bars in a Set that holds on it), or `--length`.
-- **Size.** 1920×1080 by default, because Sets are made for a 16:9 screen. `--size` takes any even size. Grid tiles take the video's shape.
+- **Size.** 1920×1080 by default, because Sets are made for a 16:9 screen. `--size` takes any even size. Grid tiles take the video's shape, and a patchwork is cut to fit it.
 - **Look.** The frames are drawn the way nltl-live draws them: its CPU renderer, matched to nltl-animate's ffmpeg grades. ffmpeg only encodes the result. The Set's `offset_ms` is ignored, because picture and sound play together in a file. `--seed` picks the grain.
 - **Text.** The words need nltl-values' sans font. Fonts are looked for where macOS keeps them. Elsewhere the text is left out with a warning.
 - **Speed.** Drawing every frame on the CPU is slower than the other layouts. Expect a 1080p render to take a few times the length of the audio, depending on the machine. `--preview` renders the first 10 seconds at low quality first.
@@ -318,7 +341,7 @@ nltl-live play    set.yaml [--input NAME] [--display N]   # live
 
 A Set is a YAML file listing scenes, each a layout with its images, a grade and a motion (named as in nltl-animate, custom ones from the same `nltl.yaml`), shown for a number of bars. Scenes change on phrase boundaries (every 16 bars by default) with a crossfade, and a short text (the act's name, say) comes round every so often. [docs/examples/live/gig.yaml](examples/live/gig.yaml) is a commented example using every option. [The Set file](live.md#the-set-file) lists them all with their defaults.
 
-A scene can be any of nltl-animate's layouts, with its settings under the flags' names (`n` and `tiles` for grid; `copies`, `spacing`, `beats`, `offset`, `fov`, `vanish` and `fog` for train). nltl-live doesn't play grid and train yet: `check` and `play` name those scenes and stop, but `still` shows them and [`nltl-animate set`](#rendering-a-set-set) renders them.
+A scene can be any of nltl-animate's layouts, with its settings under the flags' names (`n` and `tiles` for grid; `n`, `uneven` and `patches` for patchwork; `copies`, `spacing`, `beats`, `offset`, `fov`, `vanish` and `fog` for train). nltl-live doesn't play grid and train yet: `check` and `play` name those scenes and stop, but `still` shows them and [`nltl-animate set`](#rendering-a-set-set) renders them.
 
 Until the beat is found, and whenever it's lost (a breakdown, an ambient intro), the scenes keep moving in *free time*: a loose tempo that drifts around `free_bpm`. Once the tracker is confident, they lock to the beat. Breath, pulse and image switching land on it, and scene changes on phrases.
 

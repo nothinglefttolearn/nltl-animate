@@ -62,7 +62,7 @@ func TestLayoutOptions(t *testing.T) {
 	for _, o := range layoutOptions() {
 		got = append(got, o.Value)
 	}
-	if !slices.Equal(got, []string{LayoutSingle, LayoutGrid, LayoutTrain, LayoutLayers}) {
+	if !slices.Equal(got, []string{LayoutSingle, LayoutGrid, LayoutPatchwork, LayoutTrain, LayoutLayers}) {
 		t.Errorf("layouts = %v", got)
 	}
 }

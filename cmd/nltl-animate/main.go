@@ -113,7 +113,7 @@ form asks for everything.`,
 	addSwitchFlags(root, &opts)
 
 	root.AddCommand(
-		gridCmd(), trainCmd(), layersCmd(), setCmd(),
+		gridCmd(), patchworkCmd(), trainCmd(), layersCmd(), setCmd(),
 		gradesCmd(), motionsCmd(),
 	)
 	return root
@@ -135,6 +135,8 @@ func runInteractive(opts *renderOptions) error {
 		NoBPM:         opts.NoBPM,
 		GridN:         opts.GridN,
 		Tiles:         opts.Tiles,
+		PatchN:        opts.PatchN,
+		Patches:       opts.Patches,
 		OutputDir:     startDir,
 		CustomGrades:  cfg.Grades,
 		CustomMotions: cfg.Motions,
@@ -152,6 +154,8 @@ func runInteractive(opts *renderOptions) error {
 		opts.BPM, opts.AutoBPM, opts.NoBPM = choices.BPM, choices.AutoBPM, choices.NoBPM
 		opts.GridN = choices.GridN
 		opts.Tiles = choices.Tiles
+		opts.PatchN = choices.PatchN
+		opts.Patches = choices.Patches
 		opts.OutputDir, opts.outputDirFrom = choices.OutputDir, outputDirSource(choices.OutputDir, flagDir)
 	}
 	apply()

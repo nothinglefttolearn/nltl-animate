@@ -125,8 +125,9 @@ Notes:
   - `bpm_range` [125, 145], `phrase_bars` 16, `crossfade_beats` 8, `free_bpm` 100, `wander` 25, `offset_ms` 0, `background` black, `end` loop;
   - text: `every_bars` 64, `bars` 4, `color` art.primary;
   - per scene: `layout` single, `hold_beats` 4 (live: a switch every bar, where nltl-animate switches every beat), `spread` 1, `grade` muted, `motion` steady, `seed` the scene's number, `fit` cover, `text` true. `bars` is required.
-- **Grid and train** take nltl-animate's settings, under its flags' names, and only on their own layout:
+- **Grid, patchwork and train** take nltl-animate's settings, under its flags' names, and only on their own layout:
   - grid: `n` (tiles per side, 1–12, default 3) and `tiles` (`same`, the default, or `mixed`; one image is always the same). `hold_beats` and `fit` work as in single. Tiles take the output's shape, so in 16:9 they are 16:9 too, each image cropped (or contained) to fill its tile. Each tile moves with the motion at its own size and is cut off at its edges, as nltl-animate moves its tiles.
+  - patchwork: `n` (how many patches, 2–32, default 7), `uneven` (0–100, default 50) and `patches` (`same`, the default, or `mixed`; one image is always the same). `hold_beats` works as in single. The scene's `seed` picks the cuts, which are made for the output's shape. Each patch shows its image cover-cropped to fill it, so `fit` is refused. Each patch moves with the motion at its own size, all in sync, and is cut off at its edges, as nltl-animate moves its patches. Unlike grid and train, nltl-live plays it.
   - train: `copies`, `spacing`, `beats` (one car passes every so many beats), `offset`, `fov`, `vanish` and `fog`, with nltl-animate's defaults. The cars keep their images' shapes, so `fit` is refused; the fog fades into `background`. The motion moves the whole train, as nltl-animate moves its frame.
   - nltl-live can't play them yet: `check` and `play` list every grid and train scene and stop. `still` draws them on the CPU, and `nltl-animate set` renders a whole Set with them.
 - Unknown keys and out-of-range values are rejected when loading, as in `nltl.yaml`. Every problem is reported at once, each naming its scene.
@@ -262,7 +263,7 @@ Manual actions act on the clock too. None of them moves the beat position: they 
 
 - **Output size:** the display's native resolution (normally 1920×1080 at 60 Hz), fullscreen on the chosen display (`ebiten.SetMonitor`). Rehearsal is windowed at 1280×720.
 - **Pipeline per frame:**
-  1. **Layout pass:** draw each visible image as a textured quad into an offscreen buffer the size of the output. Each quad's transform comes from its pose (zoom, x, y, as in `Layers.RenderFrame`) and its appearance (a reframe makes it larger, a flip mirrors it), and is multiplied by its shade gain. `fit` applies before the pose.
+  1. **Layout pass:** draw each visible image as a textured quad into an offscreen buffer the size of the output. Each quad's transform comes from its pose (zoom, x, y, as in `Layers.RenderFrame`) and its appearance (a reframe makes it larger, a flip mirrors it), and is multiplied by its shade gain. `fit` applies before the pose. A patchwork's patch draws only its part of the image (a sub-image of its sheet, so the GPU never samples a neighboring patch) into a sub-image of the buffer, which cuts it off at the patch's edges.
   2. **Grade pass:** the blur, in two passes (across, then down). Like nltl-animate's `gblur` with `steps=1`, it's a two-sided exponential kernel (weight ∝ ν^distance), not a Gaussian, with the same variance. Its sigma is defined at 1080 px and scaled by the output height, so a grade looks the same at every size. Grades with no softness skip it.
   3. **Text pass** (only while the text shows): draw the text into the same buffer, after the blur, so it stays sharp under soft grades like `dream`. It still goes through the next pass, so it gets the scene's contrast, saturation, pulse, vignette and grain, and reads as part of the picture.
   4. **Grade pass:** then one shader with the pulse brightness, contrast, saturation, vignette and grain. Grain gets a new seed every frame.
@@ -375,7 +376,8 @@ Each milestone ends with something runnable and is its own PR.
 | M4 | **Controls and status:** actions, keyboard in both windows, Bubble Tea status, intensity, ×2/÷2, tap, beat one, half beat, hold, blackout, next/previous | Every action works in rehearsal |
 | M5a | **Live:** live input without cgo (`--input`, ADR 0005), `devices`, fullscreen on a chosen display, reconnecting the input, the frames paced by the audio, caffeinate | A Set plays from the interface on the projector; unplugging and replugging the interface recovers |
 | M5b | **Gig-ready:** supervisor and resume, logs, preloading (the first scene first, the rest while playing), the guide's live section | 2-hour soak passes; one home "gig" through a mixer and the projector |
-| v1.1 | Grid layout (same and mixed tiles) on the GPU: the Set, the scene and the CPU drawing are done (each layer's clip), MIDI mapping | |
+| — | **Patchwork** in both tools: nltl-animate's `patchwork` subcommand, the Set, the scene, the CPU drawing and the GPU (each patch drawn from its part of the image's sheet and cut off at its edges) | A patchwork scene plays live, checked by hand on a Mac |
+| v1.1 | Grid layout (same and mixed tiles) on the GPU: the Set, the scene and the CPU drawing are done (each layer's clip, which the GPU now draws for patchwork; grid's tile-size images still need it), MIDI mapping | |
 | v2 | Train on the GPU (the Set, the scene and the CPU drawing are done, with the cars' sizes for distant ones), `react` (energy scaling the motion), Syphon output, phrase detection from energy | |
 
 M1 is the riskiest part and needs no graphics, so it comes first: if audio-only tracking turns out to be unreliable in a real room, that's worth knowing before building anything else.

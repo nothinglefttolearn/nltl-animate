@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"math"
 	"sync"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -277,10 +278,27 @@ func (g *Game) Draw(screen *ebiten.Image) {
 func (g *Game) drawScene(bg color.RGBA, sc compose.Scene) {
 	g.layer.Fill(bg)
 	for _, l := range sc.Frame.Layers {
-		op := g.placed(l.Quad)
+		img := g.images[sc.Index][l.Image]
+		w, h := g.aw, g.ah
+		if l.Part != nil {
+			// A patch's part of its sheet, sampled only within it.
+			b := img.Bounds()
+			r := l.Part.Rect(b.Dx(), b.Dy())
+			img = img.SubImage(r).(*ebiten.Image)
+			w, h = r.Dx(), r.Dy()
+		}
+		dst := g.layer
+		if l.Clip != nil {
+			// Cut off at the clip, rounded to whole pixels as
+			// compose.drawQuad does.
+			c := *l.Clip
+			dst = g.layer.SubImage(image.Rect(int(math.Round(c.Left)), int(math.Round(c.Top)),
+				int(math.Round(c.Left+c.Width)), int(math.Round(c.Top+c.Height)))).(*ebiten.Image)
+		}
+		op := g.placedFrom(l.Quad, w, h)
 		c := float32(l.Gain * l.Alpha)
 		op.ColorScale.Scale(c, c, c, float32(l.Alpha))
-		g.layer.DrawImage(g.images[sc.Index][l.Image], op)
+		dst.DrawImage(img, op)
 	}
 	look := sc.Frame.Look
 	if Blurs(look) {
@@ -297,8 +315,13 @@ func (g *Game) drawScene(bg color.RGBA, sc compose.Scene) {
 // placed draws an asset (made for aw x ah) at q on the output, mirrored as
 // q says (as compose.drawQuad does).
 func (g *Game) placed(q scene.Quad) *ebiten.DrawImageOptions {
+	return g.placedFrom(q, g.aw, g.ah)
+}
+
+// placedFrom is placed for an image (or part of one) w x h pixels.
+func (g *Game) placedFrom(q scene.Quad, w, h int) *ebiten.DrawImageOptions {
 	op := &ebiten.DrawImageOptions{Filter: ebiten.FilterLinear}
-	sx, sy := q.Width/float64(g.aw), q.Height/float64(g.ah)
+	sx, sy := q.Width/float64(w), q.Height/float64(h)
 	tx, ty := q.Left, q.Top
 	if q.FlipX {
 		sx, tx = -sx, q.Left+q.Width

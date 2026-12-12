@@ -115,7 +115,12 @@ func renderScene(bg color.RGBA, sc Scene, a *assets.Assets, rng *rand.Rand) *ima
 	canvas := image.NewRGBA(image.Rect(0, 0, a.W, a.H))
 	draw.Draw(canvas, canvas.Bounds(), image.NewUniform(bg), image.Point{}, draw.Src)
 	for _, l := range sc.Frame.Layers {
-		drawQuad(canvas, a.Mip(sc.Index, l.Image, l.Quad.Height), l.Quad, l.Clip, l.Gain, l.Alpha)
+		src := a.Mip(sc.Index, l.Image, l.Quad.Height)
+		if l.Part != nil {
+			// An RGBA's sub-image is always an RGBA.
+			src = src.SubImage(l.Part.Rect(src.Bounds().Dx(), src.Bounds().Dy())).(*image.RGBA)
+		}
+		drawQuad(canvas, src, l.Quad, l.Clip, l.Gain, l.Alpha)
 	}
 	img := look.Blur(canvas, sc.Frame.Look)
 	if sc.TextAlpha > 0 {
